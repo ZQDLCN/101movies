@@ -231,10 +231,14 @@ export async function searchTmdbWithVodAvailability(
   );
 
   const releasedCandidates = filterReleasedMedia(rawResults, 1).slice(0, 26);
+  // Share one subrequest budget across pass 1 and fallback pass 2 to stay under Cloudflare's 50-subrequest limit
+  const searchBudget = { used: 0, max: 30 };
   let verified = await filterItemsByServerAvailability(
     releasedCandidates,
     "movie",
-    apiKey
+    apiKey,
+    12,
+    searchBudget
   );
 
   if (verified.length === 0 && releasedCandidates.length <= 10) {
@@ -262,7 +266,9 @@ export async function searchTmdbWithVodAvailability(
         verified = await filterItemsByServerAvailability(
           fallbackReleased,
           "movie",
-          apiKey
+          apiKey,
+          12,
+          searchBudget
         );
       }
     }

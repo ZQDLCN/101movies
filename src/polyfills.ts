@@ -304,12 +304,16 @@ if (typeof Map === "undefined") {
     keys() {
       let i = 0;
       const keys = this._keys;
+      const iterKey =
+        typeof Symbol !== "undefined" && Symbol.iterator
+          ? Symbol.iterator
+          : "@@iterator";
       const iter: any = {
         next: () =>
           i < keys.length
             ? { value: keys[i++], done: false }
             : { value: undefined, done: true },
-        [Symbol ? Symbol.iterator : "@@iterator"]: () => iter,
+        [iterKey]: () => iter,
       };
       return iter;
     }
@@ -317,11 +321,16 @@ if (typeof Map === "undefined") {
     values() {
       let i = 0;
       const vals = this._vals;
+      const iterKey =
+        typeof Symbol !== "undefined" && Symbol.iterator
+          ? Symbol.iterator
+          : "@@iterator";
       const iter: any = {
         next: () =>
           i < vals.length
             ? { value: vals[i++], done: false }
             : { value: undefined, done: true },
+        [iterKey]: () => iter,
       };
       return iter;
     }
@@ -330,13 +339,24 @@ if (typeof Map === "undefined") {
       let i = 0;
       const keys = this._keys;
       const vals = this._vals;
+      const iterKey =
+        typeof Symbol !== "undefined" && Symbol.iterator
+          ? Symbol.iterator
+          : "@@iterator";
       const iter: any = {
         next: () =>
           i < keys.length
             ? { value: [keys[i], vals[i++]] as [K, V], done: false }
             : { value: undefined, done: true },
+        [iterKey]: () => iter,
       };
       return iter;
+    }
+
+    [typeof Symbol !== "undefined" && Symbol.iterator
+      ? Symbol.iterator
+      : "@@iterator"]() {
+      return this.entries();
     }
   }
 
@@ -404,12 +424,18 @@ if (typeof Set === "undefined") {
     values() {
       let i = 0;
       const items = this._items;
-      return {
+      const iterKey =
+        typeof Symbol !== "undefined" && Symbol.iterator
+          ? Symbol.iterator
+          : "@@iterator";
+      const iter: any = {
         next: () =>
           i < items.length
             ? { value: items[i++], done: false }
             : { value: undefined, done: true },
+        [iterKey]: () => iter,
       };
+      return iter;
     }
 
     keys() {
@@ -419,13 +445,25 @@ if (typeof Set === "undefined") {
     entries() {
       let i = 0;
       const items = this._items;
-      return {
+      const iterKey =
+        typeof Symbol !== "undefined" && Symbol.iterator
+          ? Symbol.iterator
+          : "@@iterator";
+      const iter: any = {
         next: () => {
           if (i >= items.length) return { value: undefined, done: true };
           const v = items[i++];
           return { value: [v, v] as [T, T], done: false };
         },
+        [iterKey]: () => iter,
       };
+      return iter;
+    }
+
+    [typeof Symbol !== "undefined" && Symbol.iterator
+      ? Symbol.iterator
+      : "@@iterator"]() {
+      return this.values();
     }
   }
 

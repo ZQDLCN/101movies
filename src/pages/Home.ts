@@ -13,6 +13,7 @@ import {
   createPillTrack,
   observeResponsiveGrid,
   renderSkeletonCards,
+  safeSessionGet,
 } from "../utils";
 
 export interface ViewCleanup {
@@ -32,11 +33,11 @@ export function mount(container: HTMLElement): ViewCleanup {
   ];
 
   let mediaType: "movie" | "tv" =
-    sessionStorage.getItem("trending_media_type") === "tv" ? "tv" : "movie";
+    safeSessionGet("trending_media_type") === "tv" ? "tv" : "movie";
   let movieCategory =
-    normalizeCategoryId(sessionStorage.getItem("home_movie_category")) || "all";
+    normalizeCategoryId(safeSessionGet("home_movie_category")) || "all";
   let tvCategory =
-    normalizeCategoryId(sessionStorage.getItem("home_tv_category")) || "all";
+    normalizeCategoryId(safeSessionGet("home_tv_category")) || "all";
 
   let trendingMovies: MediaItem[] = api.getCachedTrendingMovies(movieCategory) || [];
   let trendingTV: MediaItem[] = api.getCachedTrendingTV(tvCategory) || [];
@@ -47,7 +48,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     `trending_page_${mediaType}_${mediaType === "movie" ? movieCategory : tvCategory}`;
 
   const readSavedPage = () => {
-    const saved = sessionStorage.getItem(getStorageKey());
+    const saved = safeSessionGet(getStorageKey());
     const parsed = saved ? parseInt(saved, 10) : 0;
     return Number.isNaN(parsed) ? 0 : parsed;
   };

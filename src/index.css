@@ -2222,6 +2222,7 @@ svg {
     height: 42px;
     padding: 4px 14px 4px 5px;
     gap: 10px;
+    max-width: calc(100vw - 180px);
     max-width: min(360px, calc(100vw - 180px));
   }
 
@@ -2769,6 +2770,19 @@ svg {
   cursor: pointer;
   outline: none;
   transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+@media (max-height: 460px) {
+  .pctrl-menu {
+    bottom: calc(100% + 6px);
+    max-height: calc(100vh - 110px);
+    overflow-y: auto;
+  }
+
+  .pctrl-speed-pill {
+    height: 28px;
+    font-size: 12px;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -4718,10 +4732,6 @@ html.no-focus-visible .manual-search-submit:focus {
   box-shadow: 0 0 0 2px #121212, 0 0 0 4px rgba(255, 255, 255, 0.85);
 }
 
-html.no-focus-visible .manual-match-item:focus {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
-}
-
 /* Top fixed #000000 color-extension candidate for iOS 26/27 standalone PWA ONLY (zero paint via background-clip: text; Safari untouched) */
 .top-edge-shield {
   display: none;
@@ -4825,6 +4835,10 @@ html.ios-standalone .modal-backdrop {
     margin-left: 4px;
   }
 
+  .top-bar--single-row > * + * {
+    margin-left: 8px;
+  }
+
   .top-bar-right > * + * {
     margin-left: 6px;
   }
@@ -4903,6 +4917,10 @@ html.ios-standalone .modal-backdrop {
     margin-left: 6px;
   }
 
+  .pctrl-time > * + * {
+    margin-left: 4px;
+  }
+
   .pctrl-right > * + * {
     margin-left: 6px;
   }
@@ -4972,6 +4990,10 @@ html.ios-standalone .modal-backdrop {
     margin: 4px;
   }
 
+  .episodes-popover-header > * + * {
+    margin-left: 8px;
+  }
+
   .episodes-popover-actions > * + * {
     margin-left: 6px;
   }
@@ -4982,6 +5004,10 @@ html.ios-standalone .modal-backdrop {
 
   .manual-match-list > * + * {
     margin-top: 6px;
+  }
+
+  .manual-match-inner > * + * {
+    margin-top: 3px;
   }
 
   .episodes-grid {

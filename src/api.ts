@@ -390,7 +390,8 @@ async function fetchJsonWithLocalFallback<T>(
   path: string,
   isConfiguredPayload: (data: any) => boolean,
   signal?: AbortSignal,
-  canUseRemoteFallback = true
+  canUseRemoteFallback = true,
+  allowBackupFailover = true
 ): Promise<T> {
   const backupOrigin = getBackupApiOrigin();
 
@@ -419,21 +420,30 @@ async function fetchJsonWithLocalFallback<T>(
     }
   } catch (err: any) {
     if (
+      allowBackupFailover &&
       err?.name !== "AbortError" &&
       !signal?.aborted &&
       !isLocalhost() &&
       backupOrigin
     ) {
+      const backupData = await fetchJsonFromOrigin<T>(
+        `${backupOrigin}${path}`,
+        signal
+      );
       activateBackupApi();
-      return fetchJsonFromOrigin<T>(`${backupOrigin}${path}`, signal);
+      return backupData;
     }
     throw err;
   }
 
   if (!isLocalhost() && isQuotaOrFailOpenResponse(res)) {
-    if (backupOrigin) {
+    if (allowBackupFailover && backupOrigin) {
+      const backupData = await fetchJsonFromOrigin<T>(
+        `${backupOrigin}${path}`,
+        signal
+      );
       activateBackupApi();
-      return fetchJsonFromOrigin<T>(`${backupOrigin}${path}`, signal);
+      return backupData;
     }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
@@ -636,7 +646,7 @@ export function prewarmStreamManifests(
     window.location.protocol === "https:" &&
     rawUrl.startsWith("http://");
   const fetchUrl = isHttpOnHttps
-    ? buildVodProxyUrl(rawUrl, "full")
+    ? buildVodProxyUrl(rawUrl, "manifest")
     : rawUrl;
 
   const timeoutSignal =
@@ -1128,7 +1138,8 @@ export const api = {
         apiPath,
         (d) => Array.isArray(d?.comments),
         signal,
-        true
+        true,
+        false
       );
       if (data && Array.isArray(data.comments)) {
         if (data.comments.length > 0) {

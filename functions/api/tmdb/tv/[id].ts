@@ -4,7 +4,14 @@ export const onRequestGet: PagesFunction = async (context) => {
   const id = String(context.params.id || "");
   const apiKey = getTmdbKey(context.env);
 
-  if (!id || !apiKey) {
+  if (!id || !/^\d+$/.test(id)) {
+    return Response.json(
+      { error: "Invalid media ID" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  if (!apiKey) {
     return Response.json(
       {},
       { headers: { "Cache-Control": "public, max-age=0, s-maxage=60" } }

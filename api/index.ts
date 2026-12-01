@@ -271,7 +271,12 @@ async function handleDetailsRequest(
   apiKey: string,
   corsOrigin: string
 ): Promise<Response> {
-  if (!id || !apiKey) {
+  if (!id || !/^\d+$/.test(id)) {
+    return jsonWithCors({ error: "Invalid media ID" }, corsOrigin, {
+      status: 400,
+    });
+  }
+  if (!apiKey) {
     return jsonWithCors({}, corsOrigin, {
       cacheControl: "public, max-age=0, s-maxage=60",
     });

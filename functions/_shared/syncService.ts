@@ -102,6 +102,22 @@ function sanitizeWatchProgress(raw: unknown): WatchProgress | undefined {
   if (typeof wp.updatedAt === "number" && Number.isFinite(wp.updatedAt)) {
     clean.updatedAt = wp.updatedAt;
   }
+  if (wp.manualPick && typeof wp.manualPick === "object") {
+    const mp = wp.manualPick as Record<string, unknown>;
+    const sourceId =
+      typeof mp.sourceId === "string" ? mp.sourceId.trim().slice(0, 120) : "";
+    const vodName =
+      typeof mp.vodName === "string" ? mp.vodName.trim().slice(0, 200) : "";
+    const keyword =
+      typeof mp.keyword === "string" ? mp.keyword.trim().slice(0, 200) : "";
+    if (sourceId && vodName) {
+      clean.manualPick = {
+        sourceId,
+        vodName,
+        keyword: keyword || vodName,
+      };
+    }
+  }
   return Object.keys(clean).length > 0 ? clean : undefined;
 }
 

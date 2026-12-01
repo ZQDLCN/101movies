@@ -410,12 +410,24 @@ export function createHlsPlayer(
         controls?.syncState();
       },
       onTaintedSource: () => {
-        if (destroyed || useProxy) return;
+        if (destroyed) return;
+        if (isBackupApiActive()) {
+          disableUpscale();
+          return;
+        }
+        if (useProxy) return;
         pendingSeek = video.currentTime || pendingSeek;
         useProxy = true;
         triedFullProxy = true;
         video.crossOrigin = "anonymous";
         void startPlayback();
+      },
+      onDisable: () => {
+        if (!destroyed && isUpscaleMode) {
+          isUpscaleMode = false;
+          container.classList.remove("is-upscaling");
+          controls?.syncState();
+        }
       },
     });
   }
@@ -782,7 +794,7 @@ export function createHlsPlayer(
         activeEl?.closest(".pctrl-menu, .pctrl-bar")
       );
       if (
-        (!document.fullscreenElement &&
+        (!(document.fullscreenElement || (document as any).webkitFullscreenElement) &&
           isInteractiveControl &&
           (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight")) ||
         (inPlayerControls &&
@@ -811,7 +823,11 @@ export function createHlsPlayer(
         keyCode === 417
       ) {
         e.preventDefault();
-        video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+        const dur =
+          Number.isFinite(video.duration) && video.duration > 0
+            ? video.duration
+            : Infinity;
+        video.currentTime = Math.min(dur, video.currentTime + 10);
         controls?.syncState();
         controls?.showControls(true);
       } else if (

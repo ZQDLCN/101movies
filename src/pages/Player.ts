@@ -27,7 +27,12 @@ import {
   VodSeasonGroup,
   WatchProgress,
 } from "../types";
-import { escapeHtml, isInWatchLater, toggleWatchLater } from "../utils";
+import {
+  escapeHtml,
+  isInWatchLater,
+  safeSessionGet,
+  toggleWatchLater,
+} from "../utils";
 import { flushHistoryProgressSync, queueHistoryProgressSync } from "../sync";
 import type { ViewCleanup } from "./Home";
 
@@ -374,6 +379,7 @@ export function mount(
   let episodeSortDesc = false;
   let shouldScrollActiveEp = false;
   let loadingSeasonNum: number | null = null;
+  let loadSeasonSeq = 0;
   let selectedUnloadedSeasonNum: number | null = null;
   const missingSeasonEmpty = new Set<number>();
   let isManualPickerOpen = false;
@@ -641,6 +647,7 @@ export function mount(
 
   function loadMissingSeason(targetSeasonNum: number) {
     if (signal.aborted || loadingSeasonNum === targetSeasonNum) return;
+    const reqSeq = ++loadSeasonSeq;
     selectedUnloadedSeasonNum = targetSeasonNum;
     loadingSeasonNum = targetSeasonNum;
     renderActionsRight();
@@ -649,11 +656,13 @@ export function mount(
       .resolveVodSeason(id, targetSeasonNum, signal)
       .then((res) => {
         if (signal.aborted) return;
-        loadingSeasonNum = null;
         const returned = res?.sources || [];
         if (returned.length === 0) {
-          missingSeasonEmpty.add(targetSeasonNum);
-          renderActionsRight();
+          if (reqSeq === loadSeasonSeq) {
+            loadingSeasonNum = null;
+            missingSeasonEmpty.add(targetSeasonNum);
+            renderActionsRight();
+          }
           return;
         }
 
@@ -707,6 +716,13 @@ export function mount(
         }
         rebuildSourcesList();
 
+        if (reqSeq !== loadSeasonSeq) {
+          renderServerBar();
+          renderActionsRight();
+          return;
+        }
+        loadingSeasonNum = null;
+
         const derived = getDerivedState();
         let serverSeasons = derived.episodeSourceServer?.seasons || [];
         let loadedIdx = serverSeasons.findIndex(
@@ -737,7 +753,7 @@ export function mount(
         renderActionsRight();
       })
       .catch(() => {
-        if (signal.aborted) return;
+        if (signal.aborted || reqSeq !== loadSeasonSeq) return;
         loadingSeasonNum = null;
         missingSeasonEmpty.add(targetSeasonNum);
         renderActionsRight();
@@ -816,10 +832,14 @@ export function mount(
     if (picked.episodes.length <= 1) {
       isEpisodePopoverOpen = false;
       startPlaybackWithProgress(0, 0, 0, 0);
+    } else if (isPlaying) {
+      startPlaybackWithProgress(0, 0, 0, 0);
     } else {
       activeServerIndex = 0;
       activeSeasonIndex = 0;
       activeEpisodeIndex = 0;
+      initialSeekTime = 0;
+      currentVideoTime = 0;
       syncStage();
       renderBottomBar();
     }
@@ -1066,11 +1086,12 @@ export function mount(
       isPlaying = false;
       activeServerIndex = null;
       isEpisodePopoverOpen = false;
+      isManualPickerOpen = false;
       syncStage();
       renderBottomBar();
       return;
     }
-    const fallbackPath = sessionStorage.getItem("last_browse_path") || "/";
+    const fallbackPath = safeSessionGet("last_browse_path") || "/";
     const canGoBackInRouter =
       window.history.state &&
       typeof window.history.state.idx === "number" &&
@@ -1189,6 +1210,7 @@ export function mount(
     const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
     serverPage = findPageForSourceIndex(pages, targetServerIdx);
     isEpisodePopoverOpen = false;
+    isManualPickerOpen = false;
     startPlaybackWithProgress(
       targetServerIdx,
       targetSeasonIdx,
@@ -1197,21 +1219,42 @@ export function mount(
     );
   }
 
+  function resolveTargetSeasonIndex(
+    targetServer: ResolvedStreamSource | undefined,
+    targetSeasonNum: number | undefined,
+    fallbackIdx: number
+  ): number {
+    const nextSeasons = targetServer?.seasons || [];
+    if (nextSeasons.length > 0 && targetSeasonNum !== undefined) {
+      const matchedIdx = nextSeasons.findIndex(
+        (s) => s.seasonNumber === targetSeasonNum
+      );
+      if (matchedIdx >= 0) return matchedIdx;
+    }
+    return fallbackIdx;
+  }
+
   function handleStreamError() {
     if (signal.aborted || activeServerIndex === null || sources.length === 0) {
       return;
     }
 
+    const currentSeasonNum = getDerivedState().currentSeasonGroup?.seasonNumber;
     triedServerIndices.add(activeServerIndex);
 
     for (let offset = 1; offset < sources.length; offset++) {
       const candidateIdx = (activeServerIndex + offset) % sources.length;
       if (!triedServerIndices.has(candidateIdx)) {
+        const nextSeasonIdx = resolveTargetSeasonIndex(
+          sources[candidateIdx],
+          currentSeasonNum,
+          activeSeasonIndex
+        );
         const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
         serverPage = findPageForSourceIndex(pages, candidateIdx);
         startPlaybackWithProgress(
           candidateIdx,
-          activeSeasonIndex,
+          nextSeasonIdx,
           activeEpisodeIndex,
           currentVideoTime,
           true
@@ -1220,18 +1263,23 @@ export function mount(
       }
     }
 
-    if (!proxyFallbackPass && !isBackupApiActive()) {
+    if (!proxyFallbackPass && !isBackupApiActive() && sources.length > 1) {
       proxyFallbackPass = true;
       triedServerIndices.clear();
       const restartIdx =
         failoverStartServerIndex >= 0 && failoverStartServerIndex < sources.length
           ? failoverStartServerIndex
           : 0;
+      const nextSeasonIdx = resolveTargetSeasonIndex(
+        sources[restartIdx],
+        currentSeasonNum,
+        activeSeasonIndex
+      );
       const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
       serverPage = findPageForSourceIndex(pages, restartIdx);
       startPlaybackWithProgress(
         restartIdx,
-        activeSeasonIndex,
+        nextSeasonIdx,
         activeEpisodeIndex,
         currentVideoTime,
         true
@@ -1944,14 +1992,11 @@ export function mount(
         selectedUnloadedSeasonNum = null;
         const seekTime = isPlaying ? currentVideoTime : 0;
         const currentSeasonNum = getDerivedState().currentSeasonGroup?.seasonNumber;
-        const nextSeasons = src.seasons || [];
-        let nextSeasonIdx = activeSeasonIndex;
-        if (nextSeasons.length > 0 && currentSeasonNum !== undefined) {
-          const matchedIdx = nextSeasons.findIndex(
-            (s) => s.seasonNumber === currentSeasonNum
-          );
-          if (matchedIdx >= 0) nextSeasonIdx = matchedIdx;
-        }
+        const nextSeasonIdx = resolveTargetSeasonIndex(
+          src,
+          currentSeasonNum,
+          activeSeasonIndex
+        );
         startPlaybackWithProgress(
           absoluteIndex,
           nextSeasonIdx,
@@ -2514,23 +2559,24 @@ export function mount(
     renderActionsRight();
   }
 
-  // Outside click closes episode popover
+  // Outside click closes episode / switch-match popover
   window.addEventListener(
     "mousedown",
     (e) => {
       if (
-        isEpisodePopoverOpen &&
+        (isEpisodePopoverOpen || isManualPickerOpen) &&
         popoverWrapRef &&
         !popoverWrapRef.contains(e.target as Node)
       ) {
         isEpisodePopoverOpen = false;
+        isManualPickerOpen = false;
         renderActionsRight();
       }
     },
     { signal }
   );
 
-  // Escape / Back closes episode popover first, otherwise invokes handleBack()
+  // Escape / Back closes episode / switch-match popover first, otherwise invokes handleBack()
   window.addEventListener(
     "keydown",
     (e) => {
@@ -2548,8 +2594,9 @@ export function mount(
           return;
         }
         e.preventDefault();
-        if (isEpisodePopoverOpen) {
+        if (isEpisodePopoverOpen || isManualPickerOpen) {
           isEpisodePopoverOpen = false;
+          isManualPickerOpen = false;
           renderActionsRight();
           return;
         }

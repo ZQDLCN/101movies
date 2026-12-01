@@ -7,10 +7,12 @@ import {
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
   attachHorizontalSwipe,
+  attachWheelPagination,
   cn,
   createPillTrack,
   observeResponsiveGrid,
   renderSkeletonCards,
+  safeSessionGet,
 } from "../utils";
 import type { ViewCleanup } from "./Home";
 
@@ -36,12 +38,12 @@ export function mount(container: HTMLElement): ViewCleanup {
   ];
 
   let mediaType: "movie" | "tv" =
-    sessionStorage.getItem("rankings_media_type") === "tv" ? "tv" : "movie";
+    safeSessionGet("rankings_media_type") === "tv" ? "tv" : "movie";
   let genre =
-    normalizeCategoryId(sessionStorage.getItem("rankings_genre")) || "all";
+    normalizeCategoryId(safeSessionGet("rankings_genre")) || "all";
   if (!MEDIA_CATEGORIES.some((g) => g.id === genre)) genre = "all";
 
-  const savedYearRaw = sessionStorage.getItem("rankings_year");
+  const savedYearRaw = safeSessionGet("rankings_year");
   const savedYearParsed = savedYearRaw ? parseInt(savedYearRaw, 10) : CURRENT_YEAR;
   let year = Number.isNaN(savedYearParsed) ? CURRENT_YEAR : savedYearParsed;
 
@@ -222,6 +224,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   };
 
   attachHorizontalSwipe(stage, goNext, goPrev, signal);
+  attachWheelPagination(root, goNext, goPrev, signal);
 
   function renderStage() {
     if (signal.aborted) return;

@@ -412,6 +412,9 @@ export async function fetchMediaDetails(
   id: string,
   apiKey: string
 ): Promise<any> {
+  if (!/^\d+$/.test(id)) {
+    return {};
+  }
   if (!apiKey) {
     console.warn("TMDB API Key not configured.");
     return {};
@@ -468,7 +471,7 @@ export async function fetchMediaDetails(
 
   const zh_title = rawZhTitle ? toSimplifiedChinese(rawZhTitle) : undefined;
   const en_title = String(enData.title || enData.name || "").trim() || undefined;
-  const is_chinese_origin = isChineseOriginItem(enData);
+  const is_chinese_origin = isChineseOriginItem(baseData);
 
   const rawCast =
     Array.isArray(enData?.credits?.cast) && enData.credits.cast.length > 0

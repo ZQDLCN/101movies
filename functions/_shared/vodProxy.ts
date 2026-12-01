@@ -56,6 +56,55 @@ const ALLOWED_MEDIA_MIME_TYPES = new Set([
   "image/bmp",
 ]);
 
+const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024;
+
+async function readResponseBytesWithLimit(
+  res: Response,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const lenHeader = res.headers.get("Content-Length");
+  if (lenHeader) {
+    const declared = Number(lenHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try {
+        await res.body?.cancel();
+      } catch {}
+      return null;
+    }
+  }
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], offset);
+    offset += chunks[i].byteLength;
+  }
+  return out;
+}
+
 function isBlockedIpv4(host: string): boolean {
   const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!match) return false;
@@ -454,7 +503,14 @@ export async function handleVodProxyRequest(
       mime.includes("mpegurl");
 
     if (isM3u8) {
-      const text = await upstream.text();
+      const buf = await readResponseBytesWithLimit(upstream, MAX_PLAYLIST_BYTES);
+      if (!buf) {
+        return new Response("Playlist too large", {
+          status: 413,
+          headers: corsHeaders,
+        });
+      }
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
       if (!startsWithExtM3u(text)) {
         return new Response("Invalid M3U8 playlist", {
           status: 415,
@@ -477,7 +533,13 @@ export async function handleVodProxyRequest(
     }
 
     if (mime === "text/plain") {
-      const buf = new Uint8Array(await upstream.arrayBuffer());
+      const buf = await readResponseBytesWithLimit(upstream, MAX_PLAYLIST_BYTES);
+      if (!buf) {
+        return new Response("Playlist too large", {
+          status: 413,
+          headers: corsHeaders,
+        });
+      }
       const decoded = new TextDecoder("utf-8", { fatal: false }).decode(buf);
       if (startsWithExtM3u(decoded)) {
         const rewritten = rewriteM3u8Playlist(decoded, finalUrl, {

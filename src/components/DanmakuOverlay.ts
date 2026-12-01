@@ -133,6 +133,7 @@ export function createDanmakuOverlay(
   const ctx = canvas.getContext("2d");
 
   let enabled = Boolean(options.initialEnabled);
+  canvas.hidden = !enabled;
   let destroyed = false;
   let comments: DanmakuTuple[] = [];
   let nextIndex = 0;
@@ -406,6 +407,12 @@ export function createDanmakuOverlay(
       return;
     }
 
+    if (video.readyState < 3) {
+      lastFrameWallMs = 0;
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+
     const rawVt = video.currentTime || 0;
     if (Math.abs(rawVt - lastVideoTime) > 0.0001) {
       if (Math.abs(rawVt - simTime) > 0.25) {
@@ -445,12 +452,15 @@ export function createDanmakuOverlay(
     }
   };
 
-  resizeCanvas();
+  if (enabled) {
+    resizeCanvas();
+  }
 
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
+      if (!enabled) return;
       resizeCanvas();
-      if (enabled && (video.paused || video.ended)) {
+      if (video.paused || video.ended) {
         renderAtTime(video.currentTime || simTime);
       }
     });
@@ -458,8 +468,9 @@ export function createDanmakuOverlay(
   }
 
   const handleResizeOrFs = () => {
+    if (!enabled) return;
     resizeCanvas();
-    if (enabled && (video.paused || video.ended)) {
+    if (video.paused || video.ended) {
       renderAtTime(video.currentTime || simTime);
     }
   };

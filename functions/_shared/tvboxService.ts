@@ -383,7 +383,8 @@ export async function filterItemsByServerAvailability(
   items: any[],
   defaultType: "movie" | "tv",
   tmdbApiKey?: string,
-  concurrency = 12
+  concurrency = 12,
+  budgetTracker: { used: number; max: number } = { used: 0, max: 32 }
 ): Promise<any[]> {
   if (!Array.isArray(items) || items.length === 0) return [];
   const fastProbeSites = getFastProbeVodSites();
@@ -391,7 +392,6 @@ export async function filterItemsByServerAvailability(
 
   const results: (any | null)[] = new Array(items.length).fill(null);
   // Strict Cloudflare subrequest budget: max 32 out of 50 (reserving room for TMDB & redirects)
-  const budgetTracker = { used: 0, max: 32 };
   const maxAvailableItems = 20;
   let availableCount = 0;
 

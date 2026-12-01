@@ -233,6 +233,7 @@ function attachSpatialNavigation() {
     // Do not hijack video shortcuts when focused inside active player or fullscreen
     if (
       document.fullscreenElement ||
+      (document as any).webkitFullscreenElement ||
       active instanceof HTMLVideoElement
     ) {
       return;
@@ -255,6 +256,16 @@ function attachSpatialNavigation() {
     };
     const dir = dirMap[e.key];
     if (!dir) return;
+
+    // Outside fullscreen, when nothing specific is focused, let Left/Right seek the active player
+    if (
+      (dir === "left" || dir === "right") &&
+      (!active || active === document.body) &&
+      !document.querySelector(".modal-backdrop, .episodes-popover") &&
+      document.querySelector(".player-video-wrap video")
+    ) {
+      return;
+    }
 
     // Inside text input: keep ArrowLeft/ArrowRight/ArrowUp for caret except Sync code input ArrowUp
     if (
@@ -291,7 +302,7 @@ function attachSpatialNavigation() {
 }
 
 const BUNDLE_CHECK_INTERVAL_MS = 15_000;
-let lastBundleCheckAt = 0;
+let lastBundleCheckAt = Date.now();
 
 function getCurrentBundlePath(): string | null {
   const scripts = document.querySelectorAll<HTMLScriptElement>("script[src]");

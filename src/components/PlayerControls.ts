@@ -64,6 +64,8 @@ export function createPlayerControls(
   let lastTouchAt = 0;
   let lastMouseX = -1;
   let lastMouseY = -1;
+  let lastMouseMoveTs = 0;
+  let menuDismissedAt = 0;
   let touchStartX = 0;
   let touchStartY = 0;
   let touchTapCandidate = false;
@@ -540,8 +542,8 @@ export function createPlayerControls(
     "click",
     (e) => {
       e.stopPropagation();
-      if (menuOpen) {
-        closeMenu();
+      if (menuOpen || Date.now() - menuDismissedAt < 350) {
+        if (menuOpen) closeMenu();
         return;
       }
       video.play().catch(() => {});
@@ -795,8 +797,8 @@ export function createPlayerControls(
       const dx = Math.abs(e.clientX - touchStartX);
       const dy = Math.abs(e.clientY - touchStartY);
       if (dx >= 14 || dy >= 14) return;
-      if (menuOpen) {
-        closeMenu();
+      if (menuOpen || Date.now() - menuDismissedAt < 350) {
+        if (menuOpen) closeMenu();
         showControls(true);
       } else if (
         container.classList.contains("is-controls-visible") &&
@@ -822,8 +824,8 @@ export function createPlayerControls(
     "click",
     (e: MouseEvent) => {
       if (isRecentTouch() || (e as any).pointerType === "touch") return;
-      if (menuOpen) {
-        closeMenu();
+      if (menuOpen || Date.now() - menuDismissedAt < 350) {
+        if (menuOpen) closeMenu();
         return;
       }
       if (singleClickTimer) clearTimeout(singleClickTimer);
@@ -854,6 +856,13 @@ export function createPlayerControls(
     if ((e as PointerEvent).pointerType === "touch" || isRecentTouch()) {
       return;
     }
+    if (
+      e.clientX === lastMouseX &&
+      e.clientY === lastMouseY &&
+      e.timeStamp - lastMouseMoveTs < 16
+    ) {
+      return;
+    }
     const moveX = (e as MouseEvent).movementX || 0;
     const moveY = (e as MouseEvent).movementY || 0;
     if (
@@ -879,6 +888,7 @@ export function createPlayerControls(
     }
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
+    lastMouseMoveTs = e.timeStamp;
     pointerOverBar =
       isPointOverBar(e.clientY) || isPointOverMenu(e.clientX, e.clientY);
     showControls(true);
@@ -887,8 +897,6 @@ export function createPlayerControls(
   const captureMoveOpts = { capture: true, passive: true, signal } as const;
   window.addEventListener("mousemove", handleMouseMove, captureMoveOpts);
   window.addEventListener("pointermove", handleMouseMove, captureMoveOpts);
-  document.addEventListener("mousemove", handleMouseMove, captureMoveOpts);
-  document.addEventListener("pointermove", handleMouseMove, captureMoveOpts);
 
   container.addEventListener(
     "mousedown",
@@ -914,7 +922,7 @@ export function createPlayerControls(
   // Show control bar when navigating inside via Smart TV / keyboard focus
   container.addEventListener("focusin", () => showControls(true), { signal });
 
-  // Outside click & Escape close speed popover
+  // Outside click & Escape/Back close speed popover
   document.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
@@ -923,6 +931,7 @@ export function createPlayerControls(
       if (target && (menuEl.contains(target) || speedBtn.contains(target))) {
         return;
       }
+      menuDismissedAt = Date.now();
       closeMenu();
     },
     { capture: true, signal }
@@ -931,10 +940,26 @@ export function createPlayerControls(
   window.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
-      if (e.code === "Escape" && menuOpen) {
+      const isBackOrEscape =
+        e.code === "Escape" ||
+        e.key === "Escape" ||
+        e.key === "BrowserBack" ||
+        e.key === "GoBack" ||
+        e.keyCode === 10009 ||
+        e.key === "XF86Back";
+      if (isBackOrEscape && menuOpen) {
         e.preventDefault();
         e.stopPropagation();
         closeMenu();
+        return;
+      }
+      if (
+        (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+        !options.isFullscreen() &&
+        !container.classList.contains("is-controls-visible") &&
+        !document.querySelector(".modal-backdrop, .episodes-popover")
+      ) {
+        showControls(true);
       }
     },
     { capture: true, signal }

@@ -131,6 +131,7 @@ export interface VideoUpscalerOptions {
   isAnimation?: boolean;
   onActiveChange?: (active: boolean) => void;
   onTaintedSource?: () => void;
+  onDisable?: () => void;
 }
 
 export interface VideoUpscalerController {
@@ -158,6 +159,7 @@ export function createVideoUpscaler(
   let sessionSeq = 0;
 
   let isOverlayVisible = false;
+  let isStarting = false;
   let isRendering = false;
   let rerenderPending = false;
   let inFlightRender: Promise<void> | null = null;
@@ -197,6 +199,7 @@ export function createVideoUpscaler(
 
   const teardownSession = () => {
     sessionSeq += 1;
+    isStarting = false;
     cancelScheduledFrame();
     rerenderPending = false;
     notifyActive(false);
@@ -248,8 +251,10 @@ export function createVideoUpscaler(
     }
     if (isAbove1080p(video)) {
       // Stream exceeds 1080p (2K/4K) - keep raw video active and suspend canvas
+      enabled = false;
       clearCanvasElement();
       teardownSession();
+      options.onDisable?.();
       return;
     }
 
@@ -283,7 +288,9 @@ export function createVideoUpscaler(
           }
           return;
         }
+        enabled = false;
         teardownSession();
+        options.onDisable?.();
       })
       .finally(() => {
         isRendering = false;
@@ -328,20 +335,28 @@ export function createVideoUpscaler(
   };
 
   const startSession = async () => {
-    if (destroyed || !enabled || engine) return;
+    if (destroyed || !enabled || engine || isStarting) return;
     if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
       return;
     }
     if (isAbove1080p(video)) {
-      notifyActive(false);
+      enabled = false;
+      teardownSession();
+      options.onDisable?.();
       return;
     }
 
     const seq = ++sessionSeq;
     const activeStyle = style;
+    isStarting = true;
 
     try {
-      const WebSR = await loadWebSR();
+      let WebSR: typeof WebSRType | null = null;
+      try {
+        WebSR = await loadWebSR();
+      } catch {
+        WebSR = null;
+      }
       if (destroyed || !enabled || seq !== sessionSeq) return;
 
       let nextCanvas = document.createElement("canvas");
@@ -416,25 +431,43 @@ export function createVideoUpscaler(
 
         const gl = WebSRWebGL.initWebGL(nextCanvas);
         if (!gl || !WebSRWebGL.supportsNetwork("anime4k/cnn-2x-l", gl)) {
-          return;
+          if (gl) {
+            try {
+              gl.getExtension("WEBGL_lose_context")?.loseContext();
+            } catch {}
+          }
+        } else {
+          const weights = await loadWeights(
+            `/upscaler/weights/cnn-2x-l-${activeStyle}.json`
+          );
+          if (destroyed || !enabled || seq !== sessionSeq) {
+            try {
+              gl.getExtension("WEBGL_lose_context")?.loseContext();
+            } catch {}
+            return;
+          }
+
+          nextEngine = new WebSRWebGL({
+            canvas: nextCanvas,
+            gl,
+            network_name: "anime4k/cnn-2x-l",
+            weights,
+            tier: { tier: 3, isMobile: false } as any,
+          });
+          nextBackend = "webgl";
         }
-
-        const weights = await loadWeights(
-          `/upscaler/weights/cnn-2x-l-${activeStyle}.json`
-        );
-        if (destroyed || !enabled || seq !== sessionSeq) return;
-
-        nextEngine = new WebSRWebGL({
-          canvas: nextCanvas,
-          gl,
-          network_name: "anime4k/cnn-2x-l",
-          weights,
-          tier: { tier: 3, isMobile: false } as any,
-        });
-        nextBackend = "webgl";
       }
 
-      if (destroyed || !enabled || seq !== sessionSeq || !nextEngine) {
+      if (!nextEngine) {
+        if (seq === sessionSeq && !destroyed) {
+          enabled = false;
+          teardownSession();
+          options.onDisable?.();
+        }
+        return;
+      }
+
+      if (destroyed || !enabled || seq !== sessionSeq) {
         try {
           (nextEngine as any)?.context?.cleanup?.();
         } catch {}
@@ -456,8 +489,14 @@ export function createVideoUpscaler(
         scheduleNextFrame(seq);
       }
     } catch {
-      if (seq === sessionSeq) {
+      if (seq === sessionSeq && !destroyed) {
+        enabled = false;
         teardownSession();
+        options.onDisable?.();
+      }
+    } finally {
+      if (seq === sessionSeq) {
+        isStarting = false;
       }
     }
   };
@@ -472,7 +511,9 @@ export function createVideoUpscaler(
       return;
     }
     if (isAbove1080p(video)) {
-      if (engine || canvas) teardownSession();
+      enabled = false;
+      teardownSession();
+      options.onDisable?.();
       return;
     }
     if (!engine) {
@@ -531,7 +572,10 @@ export function createVideoUpscaler(
         : `/upscaler/weights/cnn-2x-m-${style}.json`;
 
       loadWeights(weightsUrl)
-        .then((weights) => {
+        .then(async (weights) => {
+          if (inFlightRender) {
+            await inFlightRender.catch(() => {});
+          }
           if (
             destroyed ||
             !enabled ||

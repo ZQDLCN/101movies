@@ -59,7 +59,7 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
       ${type === "tv" ? icons.tv("media-card-fallback-icon") : icons.film("media-card-fallback-icon")}
       <span class="media-card-fallback-title">${escapeHtml(title)}</span>
     `;
-    posterBox.prepend(fb);
+    posterBox.insertBefore(fb, posterBox.firstChild);
   };
 
   if (item.poster_path) {

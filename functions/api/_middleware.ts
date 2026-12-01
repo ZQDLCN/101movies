@@ -84,6 +84,8 @@ function buildEdgeCacheResponse(
   const { freshSec, swrSec } = parseCacheControlTtl(clientCc);
   const storeHeaders = new Headers(outgoingHeaders);
   storeHeaders.delete("X-Cache-Status");
+  storeHeaders.delete("Access-Control-Allow-Origin");
+  storeHeaders.delete("Vary");
 
   // Store extended SWR entries cleanly so stale reads trigger async waitUntil revalidation
   // instead of a synchronous cold miss on Cloudflare's Cache API (which lacks native SWR).

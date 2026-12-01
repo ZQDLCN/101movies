@@ -18,6 +18,14 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
+export function safeSessionGet(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function loadStoredMediaList(storageKey: string): MediaItem[] {
   if (typeof window === "undefined") return [];
   try {
@@ -831,6 +839,11 @@ export function createPillTrack(opts: {
 
   const stopDrag = () => {
     isDragging = false;
+    if (hasDragged) {
+      window.setTimeout(() => {
+        hasDragged = false;
+      }, 0);
+    }
   };
   track.addEventListener("mouseup", stopDrag, { signal: opts.signal });
   track.addEventListener("mouseleave", stopDrag, { signal: opts.signal });
