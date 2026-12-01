@@ -106,4 +106,10 @@ export const icons = {
       className,
       { size }
     ),
+  danmaku: (className = "", size = 18) =>
+    svg(
+      `<rect width="20" height="15" x="2" y="4.5" rx="2.5"/><path d="M6 9h5"/><path d="M14 9h4"/><path d="M8 12.5h6"/>`,
+      className,
+      { size }
+    ),
 };

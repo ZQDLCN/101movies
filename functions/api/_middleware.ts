@@ -63,6 +63,11 @@ function applyDefaultCacheControl(headers: Headers, pathname: string): void {
       "Cache-Control",
       "public, max-age=1800, s-maxage=3600, stale-while-revalidate=43200"
     );
+  } else if (pathname.includes("/danmu")) {
+    headers.set(
+      "Cache-Control",
+      "public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400"
+    );
   }
 }
 

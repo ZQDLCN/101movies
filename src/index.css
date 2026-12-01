@@ -2190,8 +2190,24 @@ svg {
   }
 }
 
-.upscale-btn[hidden] {
+.upscale-btn[hidden],
+.danmaku-btn[hidden] {
   display: none;
+}
+
+.danmaku-btn.is-active {
+  background-color: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.danmaku-btn.is-active:hover {
+  background-color: #f4f4f5;
+  border-color: #ffffff;
+}
+
+.danmaku-btn.is-active:focus-visible {
+  box-shadow: 0 0 0 2px #000000, 0 0 0 4px rgba(255, 255, 255, 0.85);
 }
 
 .player-video-wrap:fullscreen,
@@ -2226,6 +2242,22 @@ svg {
 
 .player-upscale-canvas.is-ready {
   opacity: 1;
+}
+
+.player-danmaku-canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.player-danmaku-canvas[hidden] {
+  display: none;
 }
 
 .player-video-wrap.is-upscaling.is-controls-visible .player-upscale-canvas {
@@ -4105,6 +4137,7 @@ html.no-focus-visible .douban-btn:focus {
 }
 
 html.no-focus-visible .watch-later-btn.is-saved:focus,
+html.no-focus-visible .danmaku-btn.is-active:focus,
 html.no-focus-visible .imdb-btn:focus,
 html.no-focus-visible .douban-btn:focus {
   box-shadow: 0 0 0 2px #000000, 0 0 0 4px rgba(255, 255, 255, 0.85);

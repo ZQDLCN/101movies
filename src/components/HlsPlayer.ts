@@ -5,6 +5,12 @@ import {
   isBackupApiActive,
 } from "../api";
 import { stripM3u8Ads } from "../m3u8Filter";
+import type { DanmakuTuple } from "../types";
+import {
+  createDanmakuOverlay,
+  DanmakuOverlayController,
+  isDesktopDanmakuSupported,
+} from "./DanmakuOverlay";
 import {
   createVideoUpscaler,
   isDesktopUpscaleSupported,
@@ -200,6 +206,8 @@ export interface HlsPlayerOptions {
   src: string;
   initialTime?: number;
   isAnimation?: boolean;
+  danmakuEnabled?: boolean;
+  onToggleDanmaku?: () => boolean | void;
   allowProxyFallback?: boolean;
   forceProxy?: boolean;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
@@ -213,6 +221,8 @@ export interface HlsPlayerController {
   getVideoElement: () => HTMLVideoElement;
   enterUpscaleFullscreen: () => void;
   setUpscaleAnimation: (isAnimation: boolean) => void;
+  setDanmakuEnabled: (enabled: boolean) => void;
+  setDanmakuComments: (comments: DanmakuTuple[]) => void;
 }
 
 export function createHlsPlayer(
@@ -230,6 +240,8 @@ export function createHlsPlayer(
   container.replaceChildren(video);
 
   let upscaler: VideoUpscalerController | null = null;
+  let danmaku: DanmakuOverlayController | null = null;
+  const desktopDanmaku = isDesktopDanmakuSupported();
   let isUpscaleMode = false;
   let exitingAllFullscreen = false;
   let controlsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -288,16 +300,17 @@ export function createHlsPlayer(
     const fsEl =
       document.fullscreenElement || (document as any).webkitFullscreenElement;
     if (!fsEl) {
-      if (video.requestFullscreen) {
+      const targetEl: HTMLElement = desktopDanmaku ? container : video;
+      if (targetEl.requestFullscreen) {
         try {
-          video
+          targetEl
             .requestFullscreen({ navigationUI: "hide" } as FullscreenOptions)
             .catch(() => {});
         } catch {
-          video.requestFullscreen().catch(() => {});
+          targetEl.requestFullscreen().catch(() => {});
         }
-      } else if ((video as any).webkitRequestFullscreen) {
-        (video as any).webkitRequestFullscreen();
+      } else if ((targetEl as any).webkitRequestFullscreen) {
+        (targetEl as any).webkitRequestFullscreen();
       }
     } else {
       exitCurrentFullscreen();
@@ -368,6 +381,14 @@ export function createHlsPlayer(
       disableUpscaleFullscreen();
     }
   };
+
+  if (desktopDanmaku) {
+    danmaku = createDanmakuOverlay({
+      container,
+      video,
+      initialEnabled: Boolean(options.danmakuEnabled),
+    });
+  }
 
   if (isDesktopUpscaleSupported()) {
     upscaler = createVideoUpscaler({
@@ -678,11 +699,13 @@ export function createHlsPlayer(
     { signal }
   );
 
-  // Double-click exits Upscale Fullscreen cleanly (triggers fullscreenchange -> auto-off)
+  // Double-click exits container fullscreen / Upscale Fullscreen cleanly (triggers fullscreenchange -> auto-off)
   container.addEventListener(
     "dblclick",
     (e) => {
-      if (!isUpscaleMode) return;
+      const fsEl =
+        document.fullscreenElement || (document as any).webkitFullscreenElement;
+      if (!isUpscaleMode && fsEl !== container) return;
       e.preventDefault();
       e.stopPropagation();
       exitCurrentFullscreen();
@@ -833,6 +856,10 @@ export function createHlsPlayer(
       } else if (e.code === "KeyM") {
         e.preventDefault();
         video.muted = !video.muted;
+      } else if (e.code === "KeyD" && options.onToggleDanmaku) {
+        if (options.onToggleDanmaku() !== false) {
+          e.preventDefault();
+        }
       }
     },
     { signal }
@@ -846,6 +873,14 @@ export function createHlsPlayer(
     setUpscaleAnimation(isAnimation: boolean) {
       if (destroyed) return;
       upscaler?.setAnimation(isAnimation);
+    },
+    setDanmakuEnabled(enabled: boolean) {
+      if (destroyed) return;
+      danmaku?.setEnabled(enabled);
+    },
+    setDanmakuComments(nextComments: DanmakuTuple[]) {
+      if (destroyed) return;
+      danmaku?.setComments(nextComments);
     },
     destroy() {
       if (destroyed) return;
@@ -861,6 +896,8 @@ export function createHlsPlayer(
         controlsTimer = null;
       }
       ac.abort();
+      danmaku?.destroy();
+      danmaku = null;
       upscaler?.destroy();
       upscaler = null;
       container.classList.remove("is-upscaling", "is-controls-visible");

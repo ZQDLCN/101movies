@@ -212,3 +212,12 @@ export interface VodResolveResponse {
   tmdbSeasons?: TmdbSeasonSummary[];
   hadTransientErrors?: boolean;
 }
+
+// Compact tuple: [timeSeconds, mode (1=scroll, 5=top), hexColor, text]
+export type DanmakuTuple = [number, number, string, string];
+
+export interface DanmakuResponse {
+  comments: DanmakuTuple[];
+  matchedTitle?: string;
+  totalRaw?: number;
+}

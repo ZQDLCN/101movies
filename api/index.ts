@@ -1,4 +1,8 @@
 import {
+  fetchDanmuForMedia,
+  getDanmuApiUrl,
+} from "../functions/_shared/danmuService.js";
+import {
   fetchMediaDetails,
   fetchTmdb,
   fetchTrendingRegion,
@@ -484,6 +488,51 @@ export async function GET(request: Request): Promise<Response> {
       apiKey,
       corsOrigin
     );
+  }
+
+  if (path === "/api/danmu") {
+    const type: "movie" | "tv" =
+      url.searchParams.get("type") === "tv" ? "tv" : "movie";
+    const title = url.searchParams.get("title")?.trim() || undefined;
+    const enTitle = url.searchParams.get("enTitle")?.trim() || undefined;
+    const year = url.searchParams.get("year")?.trim() || undefined;
+    const rawSeason = parseInt(url.searchParams.get("season") || "", 10);
+    const rawEpisode = parseInt(url.searchParams.get("episode") || "", 10);
+    const season =
+      Number.isFinite(rawSeason) && rawSeason > 0 ? rawSeason : undefined;
+    const episode =
+      Number.isFinite(rawEpisode) && rawEpisode > 0 ? rawEpisode : undefined;
+
+    const danmuApiUrl = getDanmuApiUrl();
+    if (!danmuApiUrl) {
+      return jsonWithCors({ comments: [] }, corsOrigin, {
+        cacheControl: "public, max-age=120, s-maxage=300",
+      });
+    }
+
+    try {
+      const { data, hadError } = await fetchDanmuForMedia({
+        type,
+        title,
+        enTitle,
+        year,
+        season,
+        episode,
+        danmuApiUrl,
+      });
+      const cacheControl =
+        data.comments.length > 0
+          ? "public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400"
+          : hadError
+          ? "no-store"
+          : "public, max-age=120, s-maxage=300";
+      return jsonWithCors(data, corsOrigin, { cacheControl });
+    } catch (err) {
+      console.error("Failed to fetch danmu:", err);
+      return jsonWithCors({ comments: [] }, corsOrigin, {
+        cacheControl: "no-store",
+      });
+    }
   }
 
   if (path === "/api/vod/resolve") {

@@ -1,5 +1,6 @@
 import { isZh } from "./i18n";
 import {
+  DanmakuResponse,
   MediaItem,
   MediaDetails,
   VodResolveResponse,
@@ -511,6 +512,7 @@ export const searchCache = new Map<string, MediaItem[]>();
 export const detailsCache = new Map<string, MediaDetails>();
 export const vodResolveCache = new Map<string, VodResolveResponse>();
 export const manifestResolutionCache = new Map<string, string>();
+const danmuCache = new Map<string, DanmakuResponse>();
 const prewarmedManifests = new Set<string>();
 
 interface InflightEntry<T> {
@@ -1084,6 +1086,63 @@ export const api = {
       signal,
       false
     );
+  },
+
+  async getDanmu(
+    params: {
+      type: "movie" | "tv";
+      title: string;
+      enTitle?: string;
+      year?: string;
+      season?: number;
+      episode?: number;
+    },
+    signal?: AbortSignal
+  ): Promise<DanmakuResponse> {
+    const queryParts = [
+      `type=${encodeURIComponent(params.type)}`,
+      `title=${encodeURIComponent(params.title)}`,
+    ];
+    if (params.enTitle) {
+      queryParts.push(`enTitle=${encodeURIComponent(params.enTitle)}`);
+    }
+    if (params.year) {
+      queryParts.push(`year=${encodeURIComponent(params.year)}`);
+    }
+    if (params.type === "tv") {
+      if (params.season && params.season > 0) {
+        queryParts.push(`season=${encodeURIComponent(String(params.season))}`);
+      }
+      if (params.episode && params.episode > 0) {
+        queryParts.push(`episode=${encodeURIComponent(String(params.episode))}`);
+      }
+    }
+    queryParts.push("v=1");
+    const apiPath = `/api/danmu?${queryParts.join("&")}`;
+
+    const cached = danmuCache.get(apiPath);
+    if (cached) return cached;
+
+    try {
+      const data = await fetchJsonWithLocalFallback<DanmakuResponse>(
+        apiPath,
+        (d) => Array.isArray(d?.comments),
+        signal,
+        true
+      );
+      if (data && Array.isArray(data.comments)) {
+        if (data.comments.length > 0) {
+          setBoundedCache(danmuCache, apiPath, data, 40);
+        }
+        return data;
+      }
+      return { comments: [] };
+    } catch (err) {
+      if ((err as any)?.name === "AbortError") {
+        throw err;
+      }
+      return { comments: [] };
+    }
   },
 
   /**

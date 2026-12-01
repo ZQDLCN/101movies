@@ -1,5 +1,10 @@
 import { api, isBackupApiActive, prewarmStreamManifests } from "../api";
 import {
+  isDesktopDanmakuSupported,
+  readDanmakuPreference,
+  writeDanmakuPreference,
+} from "../components/DanmakuOverlay";
+import {
   createHlsPlayer,
   HlsPlayerController,
   preloadHlsLibrary,
@@ -8,9 +13,16 @@ import {
   isAnimationTitle,
   isDesktopUpscaleSupported,
 } from "../components/VideoUpscaler";
-import { formatEpisodeLabel, getLocalizedGenreName, isZh, t } from "../i18n";
+import {
+  formatEpisodeLabel,
+  getLocalizedGenreName,
+  isZh,
+  onLangChange,
+  t,
+} from "../i18n";
 import { icons } from "../icons";
 import {
+  DanmakuTuple,
   MediaDetails,
   MediaItem,
   ResolvedStreamSource,
@@ -86,6 +98,20 @@ function cleanDisplayZhTitle(rawVodName?: string): string | undefined {
     .replace(/\s*第\s*[一二两三四五六七八九十\d]+\s*[季部]\s*$/, "")
     .replace(/\s*(?:Season\s*\d+|S\d+)\s*$/i, "")
     .trim();
+}
+
+function parseEpisodeNumberForDanmu(
+  rawName: string | undefined,
+  fallbackNum: number
+): number {
+  const s = String(rawName || "").trim();
+  const zhMatch = s.match(/第\s*0*(\d+)\s*[集期话回]/);
+  if (zhMatch) return Math.max(1, parseInt(zhMatch[1], 10));
+  const enMatch = s.match(/(?:^|[\s_-])E[pP]?\s*0*(\d+)(?:\b|$)/);
+  if (enMatch) return Math.max(1, parseInt(enMatch[1], 10));
+  const numOnly = s.match(/^0*(\d{1,4})$/);
+  if (numOnly) return Math.max(1, parseInt(numOnly[1], 10));
+  return Math.max(1, fallbackNum);
 }
 
 function formatSourceDisplayName(rawName: string): string {
@@ -424,6 +450,57 @@ export function mount(
       { signal }
     );
     backBtnWrap.appendChild(upscaleBtn);
+  }
+
+  const desktopDanmakuSupported = isDesktopDanmakuSupported();
+  let danmakuPrefEnabled = desktopDanmakuSupported
+    ? readDanmakuPreference()
+    : false;
+  let danmakuFetchController: AbortController | null = null;
+  let loadedDanmakuKey = "";
+  let loadedDanmakuComments: DanmakuTuple[] = [];
+  let loadedDanmakuHasDetails = false;
+
+  const isDanmakuAllowedNow = () => desktopDanmakuSupported && isZh();
+  const isDanmakuEffectivelyOn = () =>
+    isDanmakuAllowedNow() && danmakuPrefEnabled;
+
+  let danmakuBtn: HTMLButtonElement | null = null;
+  const syncDanmakuBtn = (isPlayerMounted: boolean) => {
+    if (!danmakuBtn) return;
+    const allowed = isPlayerMounted && isDanmakuAllowedNow();
+    danmakuBtn.hidden = !allowed;
+    const active = allowed && danmakuPrefEnabled;
+    danmakuBtn.classList.toggle("is-active", active);
+    danmakuBtn.setAttribute("aria-pressed", String(active));
+    danmakuBtn.setAttribute(
+      "aria-label",
+      active ? t("player.danmakuAriaOn") : t("player.danmakuAriaOff")
+    );
+  };
+
+  if (desktopDanmakuSupported) {
+    danmakuBtn = document.createElement("button");
+    danmakuBtn.type = "button";
+    danmakuBtn.className = "back-btn danmaku-btn";
+    danmakuBtn.tabIndex = 0;
+    danmakuBtn.innerHTML = `<span class="back-btn-inner">${icons.danmaku(
+      "back-btn-icon",
+      18
+    )}<span>${escapeHtml(t("player.danmaku"))}</span></span>`;
+    danmakuBtn.hidden = true;
+    danmakuBtn.addEventListener("mousedown", (e) => e.stopPropagation(), {
+      signal,
+    });
+    danmakuBtn.addEventListener(
+      "click",
+      () => {
+        toggleDanmaku();
+        danmakuBtn?.blur();
+      },
+      { signal }
+    );
+    backBtnWrap.appendChild(danmakuBtn);
   }
 
   const stageEl = document.createElement("div");
@@ -1287,11 +1364,120 @@ export function mount(
       : t("player.resume");
   }
 
+  function abortDanmakuFetch() {
+    if (danmakuFetchController) {
+      danmakuFetchController.abort();
+      danmakuFetchController = null;
+    }
+  }
+
+  function syncDanmakuForCurrentPlayback() {
+    if (signal.aborted) return;
+    const derived = getDerivedState();
+    const isPlayerMounted = Boolean(
+      isPlaying && hlsController && derived.activeStreamUrl
+    );
+    syncDanmakuBtn(isPlayerMounted);
+
+    if (!isPlayerMounted || !hlsController || !isDanmakuEffectivelyOn()) {
+      abortDanmakuFetch();
+      hlsController?.setDanmakuEnabled(false);
+      return;
+    }
+
+    const seasonNum =
+      type === "tv" ? derived.activeServerSeasonGroup?.seasonNumber ?? 1 : undefined;
+    const epNum =
+      type === "tv"
+        ? parseEpisodeNumberForDanmu(
+            derived.activeEpisodeObj?.name,
+            derived.activeEpisodeIndexClamped + 1
+          )
+        : undefined;
+    const danmakuKey = `${type}:${id}:s${seasonNum ?? 0}:e${epNum ?? 0}`;
+
+    const primaryZh =
+      details?.zh_title ||
+      cleanDisplayZhTitle(derived.activeServer?.vodName) ||
+      details?.title ||
+      details?.name ||
+      "";
+    const enTitle = details?.en_title || "";
+    const year = (details?.release_date || details?.first_air_date || "").slice(0, 4);
+    const hasDetailsNow = Boolean(details?.zh_title || details?.en_title);
+
+    hlsController.setDanmakuEnabled(true);
+
+    if (
+      loadedDanmakuKey === danmakuKey &&
+      (loadedDanmakuComments.length > 0 || loadedDanmakuHasDetails || !hasDetailsNow)
+    ) {
+      hlsController.setDanmakuComments(loadedDanmakuComments);
+      return;
+    }
+
+    if (!primaryZh && !enTitle) {
+      hlsController.setDanmakuComments([]);
+      return;
+    }
+
+    abortDanmakuFetch();
+    const ctrl = new AbortController();
+    danmakuFetchController = ctrl;
+    const onPageAbort = () => ctrl.abort();
+    signal.addEventListener("abort", onPageAbort, { once: true });
+
+    hlsController.setDanmakuComments([]);
+
+    api
+      .getDanmu(
+        {
+          type,
+          title: primaryZh || enTitle,
+          enTitle: enTitle || undefined,
+          year: year || undefined,
+          season: seasonNum,
+          episode: epNum,
+        },
+        ctrl.signal
+      )
+      .then((res) => {
+        signal.removeEventListener("abort", onPageAbort);
+        if (signal.aborted || ctrl.signal.aborted || danmakuFetchController !== ctrl) {
+          return;
+        }
+        danmakuFetchController = null;
+        loadedDanmakuKey = danmakuKey;
+        loadedDanmakuHasDetails = hasDetailsNow;
+        loadedDanmakuComments = Array.isArray(res?.comments) ? res.comments : [];
+        if (hlsController && isDanmakuEffectivelyOn()) {
+          hlsController.setDanmakuComments(loadedDanmakuComments);
+        }
+      })
+      .catch(() => {
+        signal.removeEventListener("abort", onPageAbort);
+        if (danmakuFetchController === ctrl) {
+          danmakuFetchController = null;
+        }
+      });
+  }
+
+  function toggleDanmaku(): boolean {
+    if (signal.aborted || !isPlaying || !isDanmakuAllowedNow()) {
+      return false;
+    }
+    danmakuPrefEnabled = !danmakuPrefEnabled;
+    writeDanmakuPreference(danmakuPrefEnabled);
+    syncDanmakuForCurrentPlayback();
+    return true;
+  }
+
   function syncStage() {
     if (signal.aborted) return;
     const derived = getDerivedState();
     const isPlayerMounted = Boolean(isPlaying && derived.activeStreamUrl);
     syncUpscaleBtnVisibility(isPlayerMounted);
+    syncDanmakuBtn(isPlayerMounted);
 
     // Playing state: maintain active HLS video instance unless URL or proxy pass changed
     if (isPlayerMounted && derived.activeStreamUrl) {
@@ -1299,6 +1485,7 @@ export function mount(
         proxyFallbackPass ? "proxy" : "direct"
       }`;
       if (hlsController && currentPlayedUrl === nextPlayedKey) {
+        syncDanmakuForCurrentPlayback();
         return;
       }
       if (hlsController) {
@@ -1316,6 +1503,8 @@ export function mount(
         src: derived.activeStreamUrl,
         initialTime: initialSeekTime,
         isAnimation: isAnimationTitle(details),
+        danmakuEnabled: isDanmakuEffectivelyOn(),
+        onToggleDanmaku: toggleDanmaku,
         allowProxyFallback: sources.length <= 1,
         forceProxy: proxyFallbackPass,
         onTimeUpdate: handleTimeUpdate,
@@ -1335,10 +1524,12 @@ export function mount(
           applyDetectedQuality(derived.activeServer.sourceId, q);
         },
       });
+      syncDanmakuForCurrentPlayback();
       return;
     }
 
     // Stopped playing or intro view: destroy active video & buffers immediately
+    abortDanmakuFetch();
     if (hlsController) {
       hlsController.destroy();
       hlsController = null;
@@ -2475,6 +2666,15 @@ export function mount(
   );
   window.addEventListener("pagehide", flushCurrentPlayback, { signal });
 
+  onLangChange(() => {
+    if (signal.aborted) return;
+    if (danmakuBtn) {
+      const labelSpan = danmakuBtn.querySelector(".back-btn-inner > span");
+      if (labelSpan) labelSpan.textContent = t("player.danmaku");
+    }
+    syncDanmakuForCurrentPlayback();
+  }, signal);
+
   // Pre-warm primary m3u8 manifest if sources came from prefetch cache
   if (sources.length > 0) {
     prewarmStreamManifests(sources, signal, (sourceId, q) => {
@@ -2544,6 +2744,7 @@ export function mount(
   return {
     destroy() {
       flushCurrentPlayback();
+      abortDanmakuFetch();
       ac.abort();
       resizeObserver?.disconnect();
       resizeObserver = null;

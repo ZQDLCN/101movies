@@ -16,6 +16,10 @@ import {
   resolveTmdbGenre,
 } from "./functions/_shared/tmdb";
 import {
+  fetchDanmuForMedia,
+  getDanmuApiUrl,
+} from "./functions/_shared/danmuService";
+import {
   handleCreateSyncCode,
   handleGetSyncState,
   handlePairSyncCode,
@@ -584,6 +588,46 @@ async function fetchAndScoreTmdbCandidates(
   app.get("/api/vod/ping/:siteId", async (req, res) => {
     const status = await pingVodSite(req.params.siteId);
     res.json(status);
+  });
+
+  app.get("/api/danmu", async (req, res) => {
+    const type: "movie" | "tv" = req.query.type === "tv" ? "tv" : "movie";
+    const title = req.query.title ? String(req.query.title).trim() : undefined;
+    const enTitle = req.query.enTitle
+      ? String(req.query.enTitle).trim()
+      : undefined;
+    const year = req.query.year ? String(req.query.year).trim() : undefined;
+    const parsedSeason = parseInt(String(req.query.season || ""), 10);
+    const parsedEpisode = parseInt(String(req.query.episode || ""), 10);
+    const season =
+      Number.isFinite(parsedSeason) && parsedSeason > 0
+        ? parsedSeason
+        : undefined;
+    const episode =
+      Number.isFinite(parsedEpisode) && parsedEpisode > 0
+        ? parsedEpisode
+        : undefined;
+
+    const danmuApiUrl = getDanmuApiUrl(process.env);
+    if (!danmuApiUrl) {
+      return res.json({ comments: [] });
+    }
+
+    try {
+      const { data } = await fetchDanmuForMedia({
+        type,
+        title,
+        enTitle,
+        year,
+        season,
+        episode,
+        danmuApiUrl,
+      });
+      return res.json(data);
+    } catch (err) {
+      console.error("Failed to fetch danmu:", err);
+      return res.json({ comments: [] });
+    }
   });
 
   app.get("/api/vod/resolve", async (req, res) => {
