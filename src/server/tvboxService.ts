@@ -1366,7 +1366,7 @@ export function matchTvSeasonByDateOrInterval(params: {
   }
 
   // Tier 2: Split-cour timeline interval match (e.g. Egypt Arc 2015-01-09 inside JoJo S2 2014..2016)
-  if (episodeCount <= 2 && !isOngoingNow) return null;
+  if (episodeCount <= 2 && !isOngoingNow && !isFinalSeason) return null;
   if (hasExplicitTitleSeason && parsedSeasonNumber !== null) return null;
   if (partNumber === null && !isFinalSeason && isAnimation !== true) return null;
 
@@ -2832,14 +2832,19 @@ function assembleSourcesFromRawBatch(params: {
           );
           const courMap = new Map<string, (typeof working)[0]>();
 
+          const isFinaleArcKey = (key: string) =>
+            /(?:完结篇|前篇|后篇|上篇|下篇|中篇|最终章)/.test(key);
+
           for (const cand of bucket) {
             let courKey: string;
-            if (cand.partNumber !== null && cand.partNumber >= 2) {
+            if (cand.arcKey && isFinaleArcKey(cand.arcKey)) {
+              courKey = `arc:${cand.arcKey}`;
+            } else if (cand.partNumber !== null && cand.partNumber >= 2) {
               courKey = `part:${cand.partNumber}`;
             } else if (
               cand.arcKey &&
-              ((Number.isFinite(minArcLen) && cand.arcKey.length > minArcLen) ||
-                /(?:完结篇|前篇|后篇|上篇|下篇|中篇|最终章)/.test(cand.arcKey))
+              Number.isFinite(minArcLen) &&
+              cand.arcKey.length > minArcLen
             ) {
               courKey = `arc:${cand.arcKey}`;
             } else {
@@ -2944,14 +2949,18 @@ function assembleSourcesFromRawBatch(params: {
             const ya = a.vodYearNum || 9999;
             const yb = b.vodYearNum || 9999;
             if (ya !== yb) return ya - yb;
+            const fa = /(?:完结篇|最终章)/.test(a.arcKey) ? 1 : 0;
+            const fb = /(?:完结篇|最终章)/.test(b.arcKey) ? 1 : 0;
+            if (fa !== fb) return fa - fb;
+            const oa = getSubPartOrder(a.arcKey);
+            const ob = getSubPartOrder(b.arcKey);
+            if (oa > 0 && ob > 0 && oa !== ob) return oa - ob;
             const pa = a.partNumber ?? 1;
             const pb = b.partNumber ?? 1;
             if (pa !== pb) return pa - pb;
             if (a.arcKey.length !== b.arcKey.length) {
               return a.arcKey.length - b.arcKey.length;
             }
-            const oa = getSubPartOrder(a.arcKey);
-            const ob = getSubPartOrder(b.arcKey);
             if (oa !== ob) return oa - ob;
             return String(a.item.vod_name || "").localeCompare(
               String(b.item.vod_name || "")
