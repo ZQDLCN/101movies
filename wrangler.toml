@@ -1,0 +1,12 @@
+name = "101movies"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "dist"
+
+[vars]
+VITE_BACKUP_API_ORIGIN = "https://101movies-api.vercel.app"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "101movies-sync"
+database_id = "c3be0692-8e08-45b0-8d83-693e2597c5cd"
