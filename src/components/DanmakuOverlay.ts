@@ -6,7 +6,7 @@ const UNSUPPORTED_UA_RE =
   /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle|Tizen|Web0S|WebOS|SmartTV|SMART-TV|BRAVIA|AFT|FireTV|Roku|Viera|NetCast|HbbTV|AppleTV|Xbox|PlayStation|Nintendo|CrKey/i;
 
 const DANMAKU_FONT_FAMILY =
-  '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif';
+  '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif';
 const SCROLL_LANE_GAP_PX = 28;
 const TOP_PIN_DURATION_SEC = 4.0;
 const MAX_TOP_PIN_LANES = 3;
@@ -175,7 +175,7 @@ export function createDanmakuOverlay(
   };
 
   const computeFontSize = (rectHeight: number): number => {
-    return Math.max(18, Math.min(26, Math.round(rectHeight * 0.036)));
+    return Math.max(17, Math.min(24, Math.round(rectHeight * 0.033)));
   };
 
   const clearCanvasPixels = () => {
@@ -247,7 +247,7 @@ export function createDanmakuOverlay(
       return;
     }
 
-    ctx.font = `600 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
+    ctx.font = `400 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
     const width = Math.ceil(ctx.measureText(text).width);
     const duration = Math.max(7.2, Math.min(9.8, 7.5 + (rect.w / 1600) * 1.8));
     const speed = (rect.w + width) / duration;
@@ -342,13 +342,25 @@ export function createDanmakuOverlay(
     ctx.rect(rect.x, rect.y, rect.w, rect.h);
     ctx.clip();
 
-    ctx.font = `600 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
+    ctx.font = `400 ${fontSize}px ${DANMAKU_FONT_FAMILY}`;
     ctx.textBaseline = "top";
     ctx.lineJoin = "round";
     ctx.miterLimit = 2;
-    ctx.lineWidth = Math.max(2.5, fontSize * 0.13);
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.72)";
-    ctx.globalAlpha = 0.86;
+    ctx.lineWidth = Math.max(1.2, fontSize * 0.065);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
+    ctx.globalAlpha = 0.88;
+
+    const drawDanmakuText = (text: string, x: number, y: number, color: string) => {
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.strokeText(text, x, y);
+      ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+      ctx.shadowBlur = 2;
+      ctx.shadowOffsetY = 1;
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+    };
 
     ctx.textAlign = "left";
     const rightEdge = rect.x + rect.w;
@@ -357,9 +369,7 @@ export function createDanmakuOverlay(
       const speed = (rect.w + item.width) / item.duration;
       const x = rightEdge - (currentSec - item.startTime) * speed;
       const y = areaTop + item.lane * lineHeight;
-      ctx.strokeText(item.text, x, y);
-      ctx.fillStyle = item.color;
-      ctx.fillText(item.text, x, y);
+      drawDanmakuText(item.text, x, y, item.color);
     }
 
     if (activeTop.length > 0) {
@@ -368,12 +378,12 @@ export function createDanmakuOverlay(
       for (let i = 0; i < activeTop.length; i++) {
         const item = activeTop[i];
         const y = areaTop + item.lane * lineHeight;
-        ctx.strokeText(item.text, centerX, y);
-        ctx.fillStyle = item.color;
-        ctx.fillText(item.text, centerX, y);
+        drawDanmakuText(item.text, centerX, y, item.color);
       }
     }
 
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.restore();
   };
 

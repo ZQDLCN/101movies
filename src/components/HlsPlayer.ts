@@ -243,6 +243,8 @@ export function createHlsPlayer(
   let danmaku: DanmakuOverlayController | null = null;
   const desktopDanmaku = isDesktopDanmakuSupported();
   let isUpscaleMode = false;
+  let isContainerFullscreen = false;
+  let lastVideoFsUpgradeAt = 0;
   let exitingAllFullscreen = false;
   let controlsTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerInControlsZone = false;
@@ -296,23 +298,40 @@ export function createHlsPlayer(
     }
   };
 
+  const requestElementFullscreen = (
+    el: HTMLElement,
+    onFail?: () => void
+  ): boolean => {
+    if (el.requestFullscreen) {
+      try {
+        el.requestFullscreen({ navigationUI: "hide" } as FullscreenOptions).catch(
+          () => {
+            onFail?.();
+          }
+        );
+      } catch {
+        el.requestFullscreen().catch(() => {
+          onFail?.();
+        });
+      }
+      return true;
+    }
+    if ((el as any).webkitRequestFullscreen) {
+      (el as any).webkitRequestFullscreen();
+      return true;
+    }
+    return false;
+  };
+
   const toggleNormalFullscreen = () => {
     const fsEl =
       document.fullscreenElement || (document as any).webkitFullscreenElement;
     if (!fsEl) {
       const targetEl: HTMLElement = desktopDanmaku ? container : video;
-      if (targetEl.requestFullscreen) {
-        try {
-          targetEl
-            .requestFullscreen({ navigationUI: "hide" } as FullscreenOptions)
-            .catch(() => {});
-        } catch {
-          targetEl.requestFullscreen().catch(() => {});
-        }
-      } else if ((targetEl as any).webkitRequestFullscreen) {
-        (targetEl as any).webkitRequestFullscreen();
-      }
+      requestElementFullscreen(targetEl);
     } else {
+      exitingAllFullscreen = true;
+      isContainerFullscreen = false;
       exitCurrentFullscreen();
     }
   };
@@ -363,21 +382,7 @@ export function createHlsPlayer(
 
     isUpscaleMode = true;
     upscaler.setEnabled(true);
-    if (container.requestFullscreen) {
-      try {
-        container
-          .requestFullscreen({ navigationUI: "hide" } as FullscreenOptions)
-          .catch(() => {
-            disableUpscaleFullscreen();
-          });
-      } catch {
-        container.requestFullscreen().catch(() => {
-          disableUpscaleFullscreen();
-        });
-      }
-    } else if ((container as any).webkitRequestFullscreen) {
-      (container as any).webkitRequestFullscreen();
-    } else {
+    if (!requestElementFullscreen(container, disableUpscaleFullscreen)) {
       disableUpscaleFullscreen();
     }
   };
@@ -699,16 +704,28 @@ export function createHlsPlayer(
     { signal }
   );
 
-  // Double-click exits container fullscreen / Upscale Fullscreen cleanly (triggers fullscreenchange -> auto-off)
+  // Double-click enters/exits container fullscreen so danmaku & upscale overlays stay visible
   container.addEventListener(
     "dblclick",
     (e) => {
+      const rect = container.getBoundingClientRect();
+      if (!isUpscaleMode && rect.height > 0 && rect.bottom - e.clientY <= 56) {
+        return;
+      }
       const fsEl =
         document.fullscreenElement || (document as any).webkitFullscreenElement;
-      if (!isUpscaleMode && fsEl !== container) return;
-      e.preventDefault();
-      e.stopPropagation();
-      exitCurrentFullscreen();
+      if (isUpscaleMode || fsEl === container) {
+        e.preventDefault();
+        e.stopPropagation();
+        exitingAllFullscreen = true;
+        isContainerFullscreen = false;
+        if (isUpscaleMode) disableUpscaleFullscreen();
+        exitCurrentFullscreen();
+      } else if (desktopDanmaku && !fsEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleNormalFullscreen();
+      }
     },
     { capture: true, signal }
   );
@@ -781,17 +798,37 @@ export function createHlsPlayer(
     if (exitingAllFullscreen) {
       if (!fsEl) {
         exitingAllFullscreen = false;
+        isContainerFullscreen = false;
       } else {
         exitCurrentFullscreen();
       }
     } else if (isUpscaleMode) {
       if (!fsEl) {
         disableUpscaleFullscreen();
+        isContainerFullscreen = false;
+      } else if (fsEl === container) {
+        isContainerFullscreen = true;
       } else if (fsEl === video) {
         // Native fullscreen button pushed <video> on top of container; pop the whole stack
         exitingAllFullscreen = true;
+        isContainerFullscreen = false;
         disableUpscaleFullscreen();
         exitCurrentFullscreen();
+      }
+    } else if (fsEl === container) {
+      isContainerFullscreen = true;
+    } else if (!fsEl) {
+      isContainerFullscreen = false;
+    } else if (fsEl === video && desktopDanmaku) {
+      if (isContainerFullscreen) {
+        // Native bottom-right button pushed <video> while trying to exit container fullscreen
+        exitingAllFullscreen = true;
+        isContainerFullscreen = false;
+        exitCurrentFullscreen();
+      } else if (Date.now() - lastVideoFsUpgradeAt > 600) {
+        // Native bottom-right button entered <video> fullscreen; promote container so danmaku stays visible
+        lastVideoFsUpgradeAt = Date.now();
+        requestElementFullscreen(container);
       }
     }
     syncControlsVisibility(true);
@@ -887,6 +924,7 @@ export function createHlsPlayer(
       destroyed = true;
       playbackGen++;
       isUpscaleMode = false;
+      isContainerFullscreen = false;
       if (idleTimer) {
         clearTimeout(idleTimer);
         idleTimer = null;

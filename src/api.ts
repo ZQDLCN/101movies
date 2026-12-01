@@ -1117,7 +1117,7 @@ export const api = {
         queryParts.push(`episode=${encodeURIComponent(String(params.episode))}`);
       }
     }
-    queryParts.push("v=1");
+    queryParts.push("v=2");
     const apiPath = `/api/danmu?${queryParts.join("&")}`;
 
     const cached = danmuCache.get(apiPath);

@@ -211,7 +211,7 @@ export async function fetchDanmuForMedia(
           Accept: "application/json",
         },
         body: JSON.stringify({ fileName }),
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(18_000),
       });
 
       if (!matchRes.ok) {
@@ -233,7 +233,7 @@ export async function fetchDanmuForMedia(
         `${baseUrl}/api/v2/comment/${encodeURIComponent(episodeId)}?format=json`,
         {
           headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(12_000),
         }
       );
 
