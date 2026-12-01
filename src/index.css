@@ -2209,7 +2209,7 @@ svg {
   font-size: 13.5px;
   font-weight: 600;
   color: #ffffff;
-  line-height: 1.2;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3559,7 +3559,7 @@ svg {
   border-radius: 9999px;
   font-size: 12px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   cursor: pointer;
@@ -4777,25 +4777,23 @@ html.ios-standalone .modal-backdrop {
   min-height: var(--app-height, 100vh);
 }
 
-/* Optical vertical centering for Latin cap-height labels inside pill buttons */
+/* Optical vertical centering for Latin cap-height labels inside pill buttons
+   (scoped away from CJK labels and overflow-clipped ellipsis labels like .season-btn-inner) */
 @supports (text-box-trim: trim-both) {
-  .back-btn-inner > span,
-  .player-action-btn-inner > span,
-  .watch-later-btn > span,
-  .imdb-btn > span,
-  .douban-btn > span,
-  .manual-search-submit-inner,
-  .server-pill-name,
-  .resume-pill > span,
-  .episodes-trigger-inner > span,
-  .season-btn-inner,
-  .capsule-btn-label,
-  .pill-btn-label,
-  .clear-history-btn-inner > span,
-  .sync-btn > span,
-  .sync-action-btn-inner,
-  .bottom-nav-link-inner > span,
-  .lang-toggle-btn-label {
+  html[lang="en"] .back-btn-inner > span,
+  html[lang="en"] .player-action-btn-inner > span,
+  html[lang="en"] .manual-search-submit-inner,
+  html[lang="en"] .server-pill-name,
+  html[lang="en"] .episodes-trigger-inner > span,
+  html[lang="en"] .capsule-btn-label,
+  html[lang="en"] .pill-btn-label,
+  html[lang="en"] .clear-history-btn-inner > span,
+  html[lang="en"] .sync-btn-inner > span:not(.sync-btn-dot),
+  html[lang="en"] .sync-action-btn-inner,
+  html[lang="en"] .bottom-nav-link-inner > span,
+  .imdb-btn .player-action-btn-inner > span,
+  .lang-toggle-btn[data-lang="en"] .lang-toggle-btn-label,
+  .pill-track--year .pill-btn-label {
     text-box-trim: trim-both;
     text-box-edge: cap alphabetic;
   }
