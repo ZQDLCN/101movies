@@ -2281,8 +2281,8 @@ svg {
   background-color: #000000;
 }
 
-.player-video-wrap:fullscreen:not(.is-controls-visible),
-.player-video-wrap:-webkit-full-screen:not(.is-controls-visible) {
+.player-video-wrap:fullscreen:not(.is-controls-visible) .pctrl-hit-area,
+.player-video-wrap:-webkit-full-screen:not(.is-controls-visible) .pctrl-hit-area {
   cursor: none;
 }
 
@@ -2424,18 +2424,24 @@ svg {
     rgba(0, 0, 0, 0) 100%
   );
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 0.2s ease, visibility 0s linear 0.2s;
 }
 
 .player-video-wrap.is-controls-visible .pctrl-bar {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.2s ease, visibility 0s linear 0s;
 }
 
 .player-video-wrap .pctrl-bar:focus-within {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.2s ease, visibility 0s linear 0s;
 }
 
 @media (min-width: 640px) {
@@ -2611,16 +2617,18 @@ svg {
 }
 
 .pctrl-speed-btn {
-  width: 52px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: 50%;
   background: transparent;
   color: rgba(255, 255, 255, 0.92);
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 600;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .pctrl-speed-btn.is-active,
@@ -2715,10 +2723,10 @@ svg {
   }
 
   .pctrl-speed-btn {
-    width: 54px;
-    height: 38px;
+    width: 42px;
+    height: 42px;
     padding: 0;
-    font-size: 13.5px;
+    font-size: 12px;
   }
 
   .pctrl-time {

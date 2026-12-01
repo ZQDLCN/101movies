@@ -235,7 +235,7 @@ export function createPlayerControls(
 
   const isPointOverBar = (clientY: number): boolean => {
     const rect = bar.getBoundingClientRect();
-    return rect.height > 0 && clientY >= rect.top && clientY <= rect.bottom;
+    return rect.height > 0 && clientY >= rect.top + 20 && clientY <= rect.bottom;
   };
 
   const isPointOverMenu = (clientX: number, clientY: number): boolean => {
@@ -854,7 +854,14 @@ export function createPlayerControls(
     if ((e as PointerEvent).pointerType === "touch" || isRecentTouch()) {
       return;
     }
-    if (e.clientX === lastMouseX && e.clientY === lastMouseY) {
+    const moveX = (e as MouseEvent).movementX || 0;
+    const moveY = (e as MouseEvent).movementY || 0;
+    if (
+      e.clientX === lastMouseX &&
+      e.clientY === lastMouseY &&
+      moveX === 0 &&
+      moveY === 0
+    ) {
       return;
     }
     const inFullscreen = options.isFullscreen();
@@ -877,11 +884,22 @@ export function createPlayerControls(
     showControls(true);
   };
 
-  window.addEventListener("mousemove", handleMouseMove, { passive: true, signal });
-  container.addEventListener("pointermove", handleMouseMove, {
-    passive: true,
-    signal,
-  });
+  const captureMoveOpts = { capture: true, passive: true, signal } as const;
+  window.addEventListener("mousemove", handleMouseMove, captureMoveOpts);
+  window.addEventListener("pointermove", handleMouseMove, captureMoveOpts);
+  document.addEventListener("mousemove", handleMouseMove, captureMoveOpts);
+  document.addEventListener("pointermove", handleMouseMove, captureMoveOpts);
+
+  container.addEventListener(
+    "mousedown",
+    () => {
+      if (isRecentTouch()) return;
+      if (!container.classList.contains("is-controls-visible")) {
+        showControls(true);
+      }
+    },
+    { signal }
+  );
 
   container.addEventListener(
     "mouseleave",
