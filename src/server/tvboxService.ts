@@ -1392,7 +1392,7 @@ export function matchTvSeasonByDateOrInterval(params: {
     const nextSeason = seasonsWithDays[i + 1];
     const upperBound = nextSeason
       ? nextSeason.airDay - 4
-      : s.airDay + (partNumber !== null || isFinalSeason ? 730 : 540);
+      : s.airDay + (isFinalSeason ? 1150 : partNumber !== null ? 730 : 540);
     const inInterval = pubDays.some((d) => d > s.airDay + 4 && d < upperBound);
     if (inInterval) {
       intervalHits.push(s);
@@ -2136,6 +2136,9 @@ function recordSiteFailure(siteId: string): void {
   setBoundedCache(siteCircuitMap, siteId, { failures, openUntil }, 64);
 }
 
+const GENERIC_SINGLE_EP_RE =
+  /^(?:HD|BD|1080P|720P|4K|正片|高清|超清|高清中字|HD中字|中字|完结|全1集)$/i;
+
 function sequentializeCourEpisodes(cours: { episodes: VodEpisode[] }[]): VodEpisode[] {
   if (cours.length === 0) return [];
   if (cours.length === 1) return cours[0].episodes;
@@ -2145,7 +2148,14 @@ function sequentializeCourEpisodes(cours: { episodes: VodEpisode[] }[]): VodEpis
       (c.episodes?.[0]?.name || "").trim()
     )
   );
-  if (!restartsAtOne) {
+  const hasGenericTailSpecial = cours
+    .slice(1)
+    .some(
+      (c) =>
+        c.episodes.length === 1 &&
+        GENERIC_SINGLE_EP_RE.test((c.episodes[0]?.name || "").trim())
+    );
+  if (!restartsAtOne && !hasGenericTailSpecial) {
     return cours.flatMap((c) => c.episodes);
   }
 
@@ -2153,7 +2163,10 @@ function sequentializeCourEpisodes(cours: { episodes: VodEpisode[] }[]): VodEpis
   let seq = 0;
   return combined.map((ep) => {
     const trimmed = ep.name.trim();
-    if (/^(?:第\s*\d+\s*[集期话回]|Ep\s*\d+|\d{1,4})$/i.test(trimmed)) {
+    if (
+      /^(?:第\s*\d+\s*[集期话回]|Ep\s*\d+|\d{1,4})$/i.test(trimmed) ||
+      (seq > 0 && GENERIC_SINGLE_EP_RE.test(trimmed))
+    ) {
       seq++;
       return {
         name: `第${seq}集`,
@@ -2172,8 +2185,23 @@ function isExcludedVodItem(
   const vodName = String(item?.vod_name || "").trim();
   const vodSub = String(item?.vod_sub || "").trim();
   const vodRemarks = String(item?.vod_remarks || "").trim();
+  const simpName = toSimplifiedChinese(vodName);
+  const simpType = toSimplifiedChinese(String(item?.type_name || "")).trim();
+  const isTvAnimeFinaleSpecial =
+    mediaType === "tv" &&
+    isAnimation === true &&
+    /(?:(?:最终季|Final\s*Season).*完结篇|完结篇.*(?:前篇|后篇|上篇|下篇))/i.test(
+      simpName
+    ) &&
+    !/(剧场版|总集篇|真人版|解说|预告)/i.test(simpName);
+  const categoryRejected =
+    isIncompatibleVodCategory(item?.type_name, mediaType) &&
+    !(
+      isTvAnimeFinaleSpecial &&
+      /^(?:动画片|动漫电影|动画电影)$/.test(simpType)
+    );
   return (
-    isIncompatibleVodCategory(item?.type_name, mediaType) ||
+    categoryRejected ||
     isIncompatibleTvSpinOffOrAdaptation(
       vodName,
       item?.type_name,
@@ -2799,7 +2827,7 @@ function assembleSourcesFromRawBatch(params: {
 
         for (const [sNum, bucket] of seasonBuckets.entries()) {
           const minArcLen = bucket.reduce(
-            (mn, c) => (c.arcKey && c.arcKey.length < mn ? c.arcKey.length : mn),
+            (mn, c) => (c.arcKey.length < mn ? c.arcKey.length : mn),
             Infinity
           );
           const courMap = new Map<string, (typeof working)[0]>();
@@ -2810,8 +2838,8 @@ function assembleSourcesFromRawBatch(params: {
               courKey = `part:${cand.partNumber}`;
             } else if (
               cand.arcKey &&
-              Number.isFinite(minArcLen) &&
-              cand.arcKey.length > minArcLen
+              ((Number.isFinite(minArcLen) && cand.arcKey.length > minArcLen) ||
+                /(?:完结篇|前篇|后篇|上篇|下篇|中篇|最终章)/.test(cand.arcKey))
             ) {
               courKey = `arc:${cand.arcKey}`;
             } else {
@@ -2876,7 +2904,43 @@ function assembleSourcesFromRawBatch(params: {
             return sameTmdbSeason || hasExplicitPart || bothFinal || shareArcPrefix;
           });
 
-          const distinctCours = compatibleCours.sort((a, b) => {
+          // Deduplicate combined vs split finale arcs (e.g. 2-ep "完结篇" alongside 1-ep "完结篇前篇"/"完结篇后篇")
+          const dedupedCours = compatibleCours.filter((cand) => {
+            if (!cand.arcKey) return true;
+            if (
+              cand.episodes.length === 1 &&
+              /(?:前篇|后篇|上篇|下篇|中篇)$/.test(cand.arcKey)
+            ) {
+              const hasCombinedParent = compatibleCours.some(
+                (parent) =>
+                  parent !== cand &&
+                  parent.arcKey.length > 0 &&
+                  cand.arcKey.startsWith(parent.arcKey) &&
+                  parent.episodes.length >= 2
+              );
+              if (hasCombinedParent) return false;
+            }
+            if (cand.episodes.length === 1) {
+              const splitSubs = compatibleCours.filter(
+                (sub) =>
+                  sub !== cand &&
+                  sub.arcKey.length > cand.arcKey.length &&
+                  sub.arcKey.startsWith(cand.arcKey) &&
+                  /(?:前篇|后篇|上篇|下篇|中篇)$/.test(sub.arcKey)
+              );
+              if (splitSubs.length >= 2) return false;
+            }
+            return true;
+          });
+
+          const getSubPartOrder = (arcKey: string): number => {
+            if (/(?:前篇|上篇|上)$/.test(arcKey)) return 1;
+            if (/(?:中篇|中)$/.test(arcKey)) return 2;
+            if (/(?:后篇|下篇|下)$/.test(arcKey)) return 3;
+            return 0;
+          };
+
+          const distinctCours = dedupedCours.sort((a, b) => {
             const ya = a.vodYearNum || 9999;
             const yb = b.vodYearNum || 9999;
             if (ya !== yb) return ya - yb;
@@ -2886,6 +2950,9 @@ function assembleSourcesFromRawBatch(params: {
             if (a.arcKey.length !== b.arcKey.length) {
               return a.arcKey.length - b.arcKey.length;
             }
+            const oa = getSubPartOrder(a.arcKey);
+            const ob = getSubPartOrder(b.arcKey);
+            if (oa !== ob) return oa - ob;
             return String(a.item.vod_name || "").localeCompare(
               String(b.item.vod_name || "")
             );
@@ -3879,9 +3946,14 @@ function assembleRawPickerSources(params: {
   respectCategory: boolean;
 }): ResolvedStreamSource[] {
   const { batches, query, mediaType, respectCategory } = params;
-  const normQ = normalizeTitleForComparison(toSimplifiedChinese(query));
+  const simpQ = toSimplifiedChinese(query);
+  const normQ = normalizeTitleForComparison(simpQ);
+  const queryTokens = simpQ
+    .split(/\s+/)
+    .map((tok) => normalizeTitleForComparison(tok))
+    .filter((tok) => tok.length >= 1);
   const seenKey = new Set<string>();
-  const scored: { src: ResolvedStreamSource; relScore: number }[] = [];
+  const scored: { src: ResolvedStreamSource; relScore: number; normName: string }[] = [];
 
   for (const batch of batches) {
     for (const item of batch.list) {
@@ -3918,9 +3990,21 @@ function assembleRawPickerSources(params: {
       const exactHit = normQ && normName === normQ ? 200 : 0;
       const prefixHit = normQ && normName.startsWith(normQ) ? 100 : 0;
       const containsHit = normQ && normName.includes(normQ) ? 50 : 0;
+      const allTokensHit =
+        queryTokens.length >= 2 &&
+        queryTokens.every((tok) => normName.includes(tok))
+          ? 120
+          : 0;
       const epBonus = mediaType === "tv" ? Math.min(bestEpisodes.length, 50) : bestEpisodes.length <= 4 ? 30 : 0;
       const tierBonus = getSourceQualityTier(batch.site.id) * 20;
-      const relScore = exactHit + prefixHit + containsHit + epBonus + tierBonus - Math.min(batch.latencyMs / 200, 15);
+      const relScore =
+        exactHit +
+        prefixHit +
+        containsHit +
+        allTokensHit +
+        epBonus +
+        tierBonus -
+        Math.min(batch.latencyMs / 200, 15);
 
       const audioLang =
         parseSeasonInfo(vodName).audioLang ||
@@ -3962,12 +4046,27 @@ function assembleRawPickerSources(params: {
             }
           : {}),
       };
-      scored.push({ src, relScore });
+      scored.push({ src, relScore, normName });
     }
   }
 
   scored.sort((a, b) => b.relScore - a.relScore || a.src.latencyMs - b.src.latencyMs);
-  return scored.slice(0, 24).map((x) => x.src);
+  const picked: ResolvedStreamSource[] = [];
+  const overflow: ResolvedStreamSource[] = [];
+  const titleCounts = new Map<string, number>();
+  for (const entry of scored) {
+    const cnt = titleCounts.get(entry.normName) || 0;
+    if (cnt < 3 && picked.length < 32) {
+      titleCounts.set(entry.normName, cnt + 1);
+      picked.push(entry.src);
+    } else {
+      overflow.push(entry.src);
+    }
+  }
+  while (picked.length < 32 && overflow.length > 0) {
+    picked.push(overflow.shift()!);
+  }
+  return picked;
 }
 
 export async function resolveStreamsForMedia(params: {
