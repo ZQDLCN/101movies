@@ -118,9 +118,9 @@ export const icons = {
       className,
       { size }
     ),
-  aiFullscreen: (className = "", size = 18) =>
+  aiUpscale: (className = "", size = 20) =>
     svg(
-      `<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M7.5 15.5 10 8.5l2.5 7"/><path d="M8.4 13.4h3.2"/><path d="M15.8 8.5v7"/>`,
+      `<rect width="20" height="15" x="2" y="4.5" rx="3"/><path d="M7.2 15.5 9.7 8.5l2.5 7"/><path d="M8.1 13.4h3.2"/><path d="M15.8 8.5v7"/>`,
       className,
       { size, strokeWidth: 1.85 }
     ),

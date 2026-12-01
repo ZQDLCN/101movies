@@ -94,7 +94,7 @@ export function createPlayerControls(
   centerPlayBtn.type = "button";
   centerPlayBtn.className = "pctrl-center-play";
   centerPlayBtn.hidden = true;
-  centerPlayBtn.innerHTML = icons.play("", 30);
+  centerPlayBtn.innerHTML = icons.play("", 28);
   lastCenterKey = "play";
 
   // Bottom bar
@@ -169,7 +169,7 @@ export function createPlayerControls(
   const danmakuBtn = document.createElement("button");
   danmakuBtn.type = "button";
   danmakuBtn.className = "pctrl-btn pctrl-danmaku-btn";
-  danmakuBtn.innerHTML = icons.danmaku("", 22);
+  danmakuBtn.innerHTML = icons.danmaku("", 20);
 
   // Speed selector wrapper + vertical popover menu (anchored cleanly above speedBtn)
   const speedWrap = document.createElement("div");
@@ -210,13 +210,13 @@ export function createPlayerControls(
   });
   speedWrap.append(speedBtn, menuEl);
 
-  // Direct AI Upscale Fullscreen button (desktop WebGPU/WebGL2 only)
+  // Direct AI Upscale toggle button (desktop WebGPU/WebGL2 only)
   let upscaleBtn: HTMLButtonElement | null = null;
   if (options.canUpscale) {
     upscaleBtn = document.createElement("button");
     upscaleBtn.type = "button";
     upscaleBtn.className = "pctrl-btn pctrl-upscale-btn";
-    upscaleBtn.innerHTML = icons.aiFullscreen("", 22);
+    upscaleBtn.innerHTML = icons.aiUpscale("", 20);
   }
 
   const fsBtn = document.createElement("button");
@@ -375,10 +375,10 @@ export function createPlayerControls(
     if (muteKey !== lastMuteKey) {
       lastMuteKey = muteKey;
       muteBtn.innerHTML = muted
-        ? icons.volumeX("", 22)
+        ? icons.volumeX("", 20)
         : effVol < 0.5
-        ? icons.volume1("", 22)
-        : icons.volume2("", 22);
+        ? icons.volume1("", 20)
+        : icons.volume2("", 20);
     }
     const muteLabel = muted ? t("player.unmuteAria") : t("player.muteAria");
     muteBtn.setAttribute("aria-label", muteLabel);
@@ -423,7 +423,7 @@ export function createPlayerControls(
     const playKey = isPaused ? "play" : "pause";
     if (playKey !== lastPlayKey) {
       lastPlayKey = playKey;
-      playBtn.innerHTML = isPaused ? icons.play("", 22) : icons.pause("", 22);
+      playBtn.innerHTML = isPaused ? icons.play("", 20) : icons.pause("", 20);
     }
     const playLabel = isPaused ? t("player.playAria") : t("player.pauseAria");
     playBtn.setAttribute("aria-label", playLabel);
@@ -433,8 +433,8 @@ export function createPlayerControls(
     if (centerKey !== lastCenterKey) {
       lastCenterKey = centerKey;
       centerPlayBtn.innerHTML = video.ended
-        ? icons.refreshCw("", 28)
-        : icons.play("", 30);
+        ? icons.refreshCw("", 26)
+        : icons.play("", 28);
     }
     centerPlayBtn.setAttribute("aria-label", t("player.playAria"));
     const showCenterPlay =
@@ -452,7 +452,7 @@ export function createPlayerControls(
     const fsKey = isFs ? "min" : "max";
     if (fsKey !== lastFsKey) {
       lastFsKey = fsKey;
-      fsBtn.innerHTML = isFs ? icons.minimize("", 22) : icons.maximize("", 22);
+      fsBtn.innerHTML = isFs ? icons.minimize("", 20) : icons.maximize("", 20);
     }
     const fsLabel = isFs
       ? t("player.exitFullscreenAria")

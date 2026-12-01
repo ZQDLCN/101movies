@@ -345,7 +345,7 @@ export function createHlsPlayer(
     return false;
   };
 
-  const disableUpscaleFullscreen = () => {
+  const disableUpscale = () => {
     isUpscaleMode = false;
     container.classList.remove("is-upscaling");
     upscaler?.setEnabled(false);
@@ -357,7 +357,6 @@ export function createHlsPlayer(
     if (fsEl) {
       exitingAllFullscreen = true;
       isContainerFullscreen = false;
-      if (isUpscaleMode) disableUpscaleFullscreen();
       exitCurrentFullscreen();
       controls?.syncState();
       return;
@@ -380,34 +379,11 @@ export function createHlsPlayer(
 
   const toggleUpscale = () => {
     if (destroyed || !upscaler) return;
-    const fsEl = getFullscreenElement();
     if (isUpscaleMode) {
-      disableUpscaleFullscreen();
-      if (fsEl) {
-        exitingAllFullscreen = true;
-        isContainerFullscreen = false;
-        exitCurrentFullscreen();
-      }
-      return;
-    }
-    if (fsEl === container) {
-      exitingAllFullscreen = false;
+      disableUpscale();
+    } else {
       isUpscaleMode = true;
       upscaler.setEnabled(true);
-      controls?.syncState();
-      return;
-    }
-    if (fsEl) {
-      disableUpscaleFullscreen();
-      return;
-    }
-
-    exitingAllFullscreen = false;
-    isUpscaleMode = true;
-    upscaler.setEnabled(true);
-    if (!requestElementFullscreen(container, disableUpscaleFullscreen)) {
-      disableUpscaleFullscreen();
-    } else {
       controls?.syncState();
     }
   };
@@ -717,9 +693,8 @@ export function createHlsPlayer(
     "enterpictureinpicture",
     () => {
       if (!isUpscaleMode) return;
-      disableUpscaleFullscreen();
-      const fsEl =
-        document.fullscreenElement || (document as any).webkitFullscreenElement;
+      disableUpscale();
+      const fsEl = getFullscreenElement();
       if (fsEl === container) {
         exitCurrentFullscreen();
       }
@@ -763,18 +738,6 @@ export function createHlsPlayer(
       } else {
         exitCurrentFullscreen();
       }
-    } else if (isUpscaleMode) {
-      if (!fsEl) {
-        disableUpscaleFullscreen();
-        isContainerFullscreen = false;
-      } else if (fsEl === container) {
-        isContainerFullscreen = true;
-      } else if (fsEl === video) {
-        exitingAllFullscreen = true;
-        isContainerFullscreen = false;
-        disableUpscaleFullscreen();
-        exitCurrentFullscreen();
-      }
     } else if (fsEl === container) {
       isContainerFullscreen = true;
     } else if (!fsEl) {
@@ -792,13 +755,6 @@ export function createHlsPlayer(
   document.addEventListener("webkitfullscreenchange", handleFullscreenChange, {
     signal,
   });
-  document.addEventListener(
-    "fullscreenerror",
-    () => {
-      if (isUpscaleMode) disableUpscaleFullscreen();
-    },
-    { signal }
-  );
 
   window.addEventListener(
     "keydown",

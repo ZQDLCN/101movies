@@ -2375,13 +2375,13 @@ svg {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 72px;
-  height: 72px;
-  margin-top: -36px;
-  margin-left: -36px;
+  width: 68px;
+  height: 68px;
+  margin-top: -34px;
+  margin-left: -34px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(18, 18, 18, 0.68);
+  border: none;
+  background: rgba(0, 0, 0, 0.56);
   color: #ffffff;
   display: flex;
   align-items: center;
@@ -2389,7 +2389,7 @@ svg {
   cursor: pointer;
   pointer-events: auto;
   outline: none;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  transition: background-color 0.16s ease;
 }
 
 .pctrl-center-play:focus-visible {
@@ -2398,8 +2398,7 @@ svg {
 
 @media (hover: hover) and (pointer: fine) {
   .pctrl-center-play:hover {
-    background: rgba(34, 34, 34, 0.85);
-    border-color: rgba(255, 255, 255, 0.45);
+    background: rgba(0, 0, 0, 0.78);
   }
 }
 
@@ -2417,9 +2416,13 @@ svg {
   right: 0;
   bottom: 0;
   z-index: 2;
-  padding: 6px 14px 10px 14px;
-  background: rgba(12, 12, 12, 0.84);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 26px 14px 10px 14px;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.78) 0%,
+    rgba(0, 0, 0, 0.36) 58%,
+    rgba(0, 0, 0, 0) 100%
+  );
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s ease;
@@ -2437,7 +2440,7 @@ svg {
 
 @media (min-width: 640px) {
   .pctrl-bar {
-    padding: 8px 22px 12px 22px;
+    padding: 34px 20px 12px 20px;
   }
 }
 
@@ -2515,8 +2518,8 @@ svg {
   transform: translateX(-50%);
   padding: 3px 7px;
   border-radius: 6px;
-  background: #141414;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 18, 18, 0.92);
+  border: none;
   color: #ffffff;
   font-size: 11px;
   font-weight: 500;
@@ -2608,14 +2611,13 @@ svg {
 }
 
 .pctrl-speed-btn {
-  width: auto;
-  min-width: 46px;
-  height: 34px;
-  padding: 0 11px;
+  width: 52px;
+  height: 36px;
+  padding: 0;
+  border: none;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2625,20 +2627,17 @@ svg {
 .pctrl-speed-btn.is-open {
   background: #ffffff;
   color: #000000;
-  border-color: #ffffff;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .pctrl-speed-btn:not(.is-active):not(.is-open):hover {
-    background: rgba(255, 255, 255, 0.2);
-    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.16);
     color: #ffffff;
   }
 
   .pctrl-speed-btn.is-active:hover,
   .pctrl-speed-btn.is-open:hover {
     background: #f0f0f0;
-    border-color: #f0f0f0;
     color: #000000;
   }
 }
@@ -2711,15 +2710,14 @@ svg {
 
 @media (min-width: 640px) {
   .pctrl-btn {
-    width: 44px;
-    height: 44px;
+    width: 42px;
+    height: 42px;
   }
 
   .pctrl-speed-btn {
-    width: auto;
-    height: 36px;
-    min-width: 50px;
-    padding: 0 12px;
+    width: 54px;
+    height: 38px;
+    padding: 0;
     font-size: 13.5px;
   }
 
@@ -2728,19 +2726,19 @@ svg {
   }
 }
 
-/* Vertical Flat Speed Popover Menu */
+/* Vertical Borderless Speed Popover Menu */
 .pctrl-menu {
   position: absolute;
   left: 50%;
   bottom: calc(100% + 12px);
   transform: translateX(-50%);
   z-index: 10;
-  width: 96px;
+  width: 88px;
   padding: 5px;
   border-radius: 12px;
-  background: #141414;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+  background: rgba(18, 18, 18, 0.92);
+  border: none;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
   gap: 3px;
