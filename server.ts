@@ -25,16 +25,11 @@ import {
   handlePairSyncCode,
   handleUpdateSyncState,
 } from "./functions/_shared/syncService";
-import {
-  handleVodProxyRequest,
-  validateProxyTargetUrl,
-} from "./functions/_shared/vodProxy";
+import { handleVodProxyRequest } from "./functions/_shared/vodProxy";
 import {
   configureVodSitesFromEnv,
   filterItemsByServerAvailability,
   parseSeasonInfo,
-  parseTvboxConfig,
-  pingVodSite,
   resolveFallbackParentTitlesFromVod,
   resolveStreamsForMedia,
   toSimplifiedChinese,
@@ -556,38 +551,6 @@ async function fetchAndScoreTmdbCandidates(
         .status(500)
         .json({ ok: false, error: err?.message || "Failed to update sync state" });
     }
-  });
-
-  // TVBox / 影视仓 Configuration & VOD Stream Resolver Routes
-  app.get("/api/tvbox/configs", (req, res) => {
-    res.json({
-      configs: [],
-      sites: [],
-    });
-  });
-
-  app.post("/api/tvbox/parse", async (req, res) => {
-    const { url, name } = req.body || {};
-    if (!url || typeof url !== "string") {
-      return res.status(400).json({ error: "Missing TVBox configuration URL" });
-    }
-    const validation = validateProxyTargetUrl(url.trim());
-    if ("reason" in validation) {
-      return res.status(400).json({ error: validation.reason });
-    }
-    const result = await parseTvboxConfig(
-      validation.url.toString(),
-      name || "Custom TVBox"
-    );
-    res.json({
-      result,
-      sites: [],
-    });
-  });
-
-  app.get("/api/vod/ping/:siteId", async (req, res) => {
-    const status = await pingVodSite(req.params.siteId);
-    res.json(status);
   });
 
   app.get("/api/danmu", async (req, res) => {

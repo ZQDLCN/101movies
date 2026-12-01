@@ -138,8 +138,7 @@ export const onRequest: PagesFunction = async (context) => {
     isGet &&
     !isVodProxy &&
     !isOg &&
-    !url.pathname.includes("/sync/") &&
-    !url.pathname.includes("/vod/ping/");
+    !url.pathname.includes("/sync/");
 
   const cache = typeof caches !== "undefined" ? (caches as any).default : null;
   const cacheUrl = isCacheableApiGet ? normalizeCacheKeyUrl(url) : "";

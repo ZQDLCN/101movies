@@ -133,7 +133,6 @@ export function createDanmakuOverlay(
   const ctx = canvas.getContext("2d");
 
   let enabled = Boolean(options.initialEnabled);
-  canvas.hidden = !enabled;
   let destroyed = false;
   let comments: DanmakuTuple[] = [];
   let nextIndex = 0;
@@ -181,8 +180,24 @@ export function createDanmakuOverlay(
 
   const clearCanvasPixels = () => {
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    if (cssWidth > 0 && cssHeight > 0) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
+    } else {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+
+  const shrinkIdleCanvas = () => {
+    cssWidth = 0;
+    cssHeight = 0;
+    if (canvas.width !== 1 || canvas.height !== 1) {
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+    ctx?.setTransform(1, 0, 0, 1, 0, 0);
+    ctx?.clearRect(0, 0, 1, 1);
   };
 
   const resetActiveState = () => {
@@ -434,8 +449,12 @@ export function createDanmakuOverlay(
 
   const updatePlaybackLoop = () => {
     if (destroyed) return;
-    canvas.hidden = !enabled;
-    if (!enabled || comments.length === 0) {
+    if (!enabled) {
+      stopRaf();
+      shrinkIdleCanvas();
+      return;
+    }
+    if (comments.length === 0) {
       stopRaf();
       clearCanvasPixels();
       return;
@@ -454,6 +473,8 @@ export function createDanmakuOverlay(
 
   if (enabled) {
     resizeCanvas();
+  } else {
+    shrinkIdleCanvas();
   }
 
   if (typeof ResizeObserver !== "undefined") {
@@ -520,10 +541,8 @@ export function createDanmakuOverlay(
       if (!enabled) {
         stopRaf();
         resetActiveState();
-        clearCanvasPixels();
-        canvas.hidden = true;
+        shrinkIdleCanvas();
       } else {
-        canvas.hidden = false;
         resizeCanvas();
         syncFromVideoTime(video.currentTime || 0);
         updatePlaybackLoop();

@@ -64,7 +64,6 @@ export function createPlayerControls(
   let lastTouchAt = 0;
   let lastMouseX = -1;
   let lastMouseY = -1;
-  let lastMouseMoveTs = 0;
   let menuDismissedAt = 0;
   let touchStartX = 0;
   let touchStartY = 0;
@@ -267,6 +266,9 @@ export function createPlayerControls(
     const had = container.classList.contains("is-controls-visible");
     if (visible !== had) {
       container.classList.toggle("is-controls-visible", visible);
+      if (visible && options.isFullscreen()) {
+        void bar.offsetHeight;
+      }
       options.onVisibilityChange?.(visible);
     }
   };
@@ -856,13 +858,6 @@ export function createPlayerControls(
     if ((e as PointerEvent).pointerType === "touch" || isRecentTouch()) {
       return;
     }
-    if (
-      e.clientX === lastMouseX &&
-      e.clientY === lastMouseY &&
-      e.timeStamp - lastMouseMoveTs < 16
-    ) {
-      return;
-    }
     const moveX = (e as MouseEvent).movementX || 0;
     const moveY = (e as MouseEvent).movementY || 0;
     if (
@@ -888,7 +883,6 @@ export function createPlayerControls(
     }
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
-    lastMouseMoveTs = e.timeStamp;
     pointerOverBar =
       isPointOverBar(e.clientY) || isPointOverMenu(e.clientX, e.clientY);
     showControls(true);
@@ -897,6 +891,8 @@ export function createPlayerControls(
   const captureMoveOpts = { capture: true, passive: true, signal } as const;
   window.addEventListener("mousemove", handleMouseMove, captureMoveOpts);
   window.addEventListener("pointermove", handleMouseMove, captureMoveOpts);
+  document.addEventListener("mousemove", handleMouseMove, captureMoveOpts);
+  document.addEventListener("pointermove", handleMouseMove, captureMoveOpts);
 
   container.addEventListener(
     "mousedown",
