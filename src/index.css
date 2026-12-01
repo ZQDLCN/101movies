@@ -2260,6 +2260,51 @@ svg {
   display: none;
 }
 
+.player-video-wrap.has-custom-fs
+  .player-video::-webkit-media-controls-fullscreen-button {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.player-fs-btn {
+  position: absolute;
+  right: 56px;
+  bottom: 28px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.player-video-wrap.is-controls-visible .player-fs-btn,
+.player-fs-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .player-fs-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+}
+
+.player-fs-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 2px;
+}
+
 .player-video-wrap.is-upscaling.is-controls-visible .player-upscale-canvas {
   -webkit-mask-image: linear-gradient(
     to bottom,

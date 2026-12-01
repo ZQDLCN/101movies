@@ -4,6 +4,8 @@ import {
   getBackupVodProxyUrl,
   isBackupApiActive,
 } from "../api";
+import { t } from "../i18n";
+import { icons } from "../icons";
 import { stripM3u8Ads } from "../m3u8Filter";
 import type { DanmakuTuple } from "../types";
 import {
@@ -241,10 +243,10 @@ export function createHlsPlayer(
 
   let upscaler: VideoUpscalerController | null = null;
   let danmaku: DanmakuOverlayController | null = null;
+  let fsBtn: HTMLButtonElement | null = null;
   const desktopDanmaku = isDesktopDanmakuSupported();
   let isUpscaleMode = false;
   let isContainerFullscreen = false;
-  let lastVideoFsUpgradeAt = 0;
   let exitingAllFullscreen = false;
   let controlsTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerInControlsZone = false;
@@ -332,6 +334,7 @@ export function createHlsPlayer(
     } else {
       exitingAllFullscreen = true;
       isContainerFullscreen = false;
+      if (isUpscaleMode) disableUpscaleFullscreen();
       exitCurrentFullscreen();
     }
   };
@@ -416,6 +419,64 @@ export function createHlsPlayer(
         void startPlayback();
       },
     });
+  }
+
+  const supportsCustomFsSlot =
+    desktopDanmaku &&
+    typeof container.requestFullscreen === "function" &&
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("selector(video::-webkit-media-controls-fullscreen-button)");
+
+  const syncFsBtn = () => {
+    if (!fsBtn) return;
+    const fsEl =
+      document.fullscreenElement || (document as any).webkitFullscreenElement;
+    const isFs = Boolean(fsEl);
+    fsBtn.innerHTML = isFs ? icons.minimize("", 18) : icons.maximize("", 18);
+    const label = isFs
+      ? t("player.exitFullscreenAria")
+      : t("player.enterFullscreenAria");
+    fsBtn.setAttribute("aria-label", label);
+    fsBtn.title = label;
+  };
+
+  if (supportsCustomFsSlot) {
+    container.classList.add("has-custom-fs");
+    fsBtn = document.createElement("button");
+    fsBtn.type = "button";
+    fsBtn.className = "player-fs-btn";
+    fsBtn.addEventListener("pointerdown", (e) => e.stopPropagation(), {
+      signal,
+    });
+    fsBtn.addEventListener("mousedown", (e) => e.stopPropagation(), {
+      signal,
+    });
+    fsBtn.addEventListener("dblclick", (e) => e.stopPropagation(), {
+      signal,
+    });
+    fsBtn.addEventListener(
+      "click",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const fsEl =
+          document.fullscreenElement || (document as any).webkitFullscreenElement;
+        if (fsEl) {
+          exitingAllFullscreen = true;
+          isContainerFullscreen = false;
+          if (isUpscaleMode) disableUpscaleFullscreen();
+          exitCurrentFullscreen();
+        } else {
+          toggleNormalFullscreen();
+        }
+        fsBtn?.blur();
+      },
+      { signal }
+    );
+    container.appendChild(fsBtn);
+    syncFsBtn();
+    syncControlsVisibility(true);
   }
 
   const applyInitialSeekAndPlay = () => {
@@ -819,18 +880,13 @@ export function createHlsPlayer(
       isContainerFullscreen = true;
     } else if (!fsEl) {
       isContainerFullscreen = false;
-    } else if (fsEl === video && desktopDanmaku) {
-      if (isContainerFullscreen) {
-        // Native bottom-right button pushed <video> while trying to exit container fullscreen
-        exitingAllFullscreen = true;
-        isContainerFullscreen = false;
-        exitCurrentFullscreen();
-      } else if (Date.now() - lastVideoFsUpgradeAt > 600) {
-        // Native bottom-right button entered <video> fullscreen; promote container so danmaku stays visible
-        lastVideoFsUpgradeAt = Date.now();
-        requestElementFullscreen(container);
-      }
+    } else if (fsEl === video && isContainerFullscreen && desktopDanmaku) {
+      // Fallback if native <video> fullscreen is somehow pushed on top of container fullscreen
+      exitingAllFullscreen = true;
+      isContainerFullscreen = false;
+      exitCurrentFullscreen();
     }
+    syncFsBtn();
     syncControlsVisibility(true);
     setTimeout(releaseFocus, 100);
     setTimeout(releaseFocus, 400);
@@ -938,7 +994,13 @@ export function createHlsPlayer(
       danmaku = null;
       upscaler?.destroy();
       upscaler = null;
-      container.classList.remove("is-upscaling", "is-controls-visible");
+      fsBtn?.remove();
+      fsBtn = null;
+      container.classList.remove(
+        "is-upscaling",
+        "is-controls-visible",
+        "has-custom-fs"
+      );
       destroyHlsInstance();
       try {
         video.pause();
