@@ -2375,10 +2375,10 @@ svg {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 64px;
-  height: 64px;
-  margin-top: -32px;
-  margin-left: -32px;
+  width: 72px;
+  height: 72px;
+  margin-top: -36px;
+  margin-left: -36px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.24);
   background: rgba(18, 18, 18, 0.68);
@@ -2416,13 +2416,10 @@ svg {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 28px 12px 10px 12px;
-  background: linear-gradient(
-    to top,
-    rgba(0, 0, 0, 0.86) 0%,
-    rgba(0, 0, 0, 0.5) 58%,
-    rgba(0, 0, 0, 0) 100%
-  );
+  z-index: 2;
+  padding: 6px 14px 10px 14px;
+  background: rgba(12, 12, 12, 0.84);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s ease;
@@ -2440,14 +2437,14 @@ svg {
 
 @media (min-width: 640px) {
   .pctrl-bar {
-    padding: 36px 20px 12px 20px;
+    padding: 8px 22px 12px 22px;
   }
 }
 
 .pctrl-progress {
   position: relative;
   width: 100%;
-  height: 22px;
+  height: 24px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -2458,7 +2455,7 @@ svg {
 .pctrl-progress-track {
   position: relative;
   width: 100%;
-  height: 4px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.24);
   transition: height 0.14s ease;
@@ -2467,7 +2464,7 @@ svg {
 .pctrl-progress:hover .pctrl-progress-track,
 .pctrl-progress.is-dragging .pctrl-progress-track,
 .pctrl-progress:focus-visible .pctrl-progress-track {
-  height: 6px;
+  height: 7px;
 }
 
 .pctrl-progress-buffered {
@@ -2494,10 +2491,10 @@ svg {
   position: absolute;
   top: 50%;
   left: 0;
-  width: 12px;
-  height: 12px;
-  margin-top: -6px;
-  margin-left: -6px;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  margin-left: -7px;
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
@@ -2514,11 +2511,11 @@ svg {
 
 .pctrl-progress-tooltip {
   position: absolute;
-  bottom: 24px;
+  bottom: 26px;
   transform: translateX(-50%);
   padding: 3px 7px;
   border-radius: 6px;
-  background: rgba(16, 16, 16, 0.92);
+  background: #141414;
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #ffffff;
   font-size: 11px;
@@ -2544,15 +2541,19 @@ svg {
 .pctrl-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pctrl-right {
-  gap: 4px;
+  gap: 6px;
 }
 
 @media (min-width: 640px) {
   .pctrl-left {
+    gap: 10px;
+  }
+
+  .pctrl-right {
     gap: 8px;
   }
 }
@@ -2562,8 +2563,8 @@ svg {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -2600,15 +2601,46 @@ svg {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
 
+.pctrl-speed-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
 .pctrl-speed-btn {
   width: auto;
-  min-width: 38px;
-  height: 32px;
-  padding: 0 8px;
+  min-width: 46px;
+  height: 34px;
+  padding: 0 11px;
   border-radius: 999px;
-  font-size: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.pctrl-speed-btn.is-active,
+.pctrl-speed-btn.is-open {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pctrl-speed-btn:not(.is-active):not(.is-open):hover {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+
+  .pctrl-speed-btn.is-active:hover,
+  .pctrl-speed-btn.is-open:hover {
+    background: #f0f0f0;
+    border-color: #f0f0f0;
+    color: #000000;
+  }
 }
 
 .pctrl-volume {
@@ -2620,8 +2652,8 @@ svg {
 .pctrl-vol-slider {
   -webkit-appearance: none;
   appearance: none;
-  width: 72px;
-  height: 4px;
+  width: 84px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.25);
   outline: none;
@@ -2631,8 +2663,8 @@ svg {
 .pctrl-vol-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #ffffff;
   border: none;
@@ -2641,8 +2673,8 @@ svg {
 }
 
 .pctrl-vol-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #ffffff;
   border: none;
@@ -2666,7 +2698,7 @@ svg {
   gap: 4px;
   margin-left: 2px;
   color: rgba(255, 255, 255, 0.9);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2678,82 +2710,76 @@ svg {
 }
 
 @media (min-width: 640px) {
+  .pctrl-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .pctrl-speed-btn {
+    width: auto;
+    height: 36px;
+    min-width: 50px;
+    padding: 0 12px;
+    font-size: 13.5px;
+  }
+
   .pctrl-time {
-    font-size: 13px;
+    font-size: 14px;
   }
 }
 
-/* Compact Speed Popover Menu */
+/* Vertical Flat Speed Popover Menu */
 .pctrl-menu {
   position: absolute;
-  right: 12px;
-  bottom: 64px;
-  width: 224px;
-  max-width: calc(100% - 24px);
-  max-height: calc(100% - 88px);
-  overflow-y: auto;
-  padding: 10px;
-  border-radius: 14px;
-  background: rgba(18, 18, 18, 0.94);
+  left: 50%;
+  bottom: calc(100% + 12px);
+  transform: translateX(-50%);
+  z-index: 10;
+  width: 96px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #141414;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   color: #ffffff;
   pointer-events: auto;
 }
 
-@media (min-width: 640px) {
-  .pctrl-menu {
-    right: 20px;
-    bottom: 72px;
-  }
-}
-
-.pctrl-menu-section {
-  padding: 0;
-  border-top: none;
-  margin-top: 0;
-}
-
-.pctrl-menu-section-title {
-  font-size: 11px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.55);
-  margin-bottom: 6px;
-}
-
-.pctrl-speed-pills {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .pctrl-speed-pill {
-  flex: 1 1 0%;
-  height: 28px;
-  padding: 0 4px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.82);
-  font-size: 11px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-align: center;
   cursor: pointer;
   outline: none;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .pctrl-speed-pill:not(.is-active):hover {
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.14);
     color: #ffffff;
+  }
+
+  .pctrl-speed-pill.is-active:hover {
+    background: #f0f0f0;
+    color: #000000;
   }
 }
 
 .pctrl-speed-pill.is-active {
   background: #ffffff;
   color: #000000;
-  border-color: #ffffff;
 }
 
 .pctrl-speed-pill:focus-visible {
@@ -4873,9 +4899,12 @@ html.ios-standalone .modal-backdrop {
     margin-left: 6px;
   }
 
-  .pctrl-right > * + *,
-  .pctrl-speed-pills > * + * {
-    margin-left: 4px;
+  .pctrl-right > * + * {
+    margin-left: 6px;
+  }
+
+  .pctrl-menu > * + * {
+    margin-top: 3px;
   }
 
   .back-btn-inner > * + * {

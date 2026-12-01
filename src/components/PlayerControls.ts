@@ -20,12 +20,13 @@ export interface PlayerControlsController {
   syncState: () => void;
   syncLang: () => void;
   showControls: (keepOpen?: boolean) => void;
+  resetPointerState: () => void;
   isMenuOpen: () => boolean;
   closeMenu: () => void;
   destroy: () => void;
 }
 
-const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
+const SPEED_OPTIONS = [2, 1.5, 1.25, 1, 0.75];
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -67,6 +68,12 @@ export function createPlayerControls(
   let touchStartY = 0;
   let touchTapCandidate = false;
 
+  // Memoize SVG icon renders so active elements aren't replaced mid-click
+  let lastPlayKey = "";
+  let lastCenterKey = "";
+  let lastMuteKey = "";
+  let lastFsKey = "";
+
   const isRecentTouch = () => Date.now() - lastTouchAt < 700;
 
   const layer = document.createElement("div");
@@ -87,42 +94,8 @@ export function createPlayerControls(
   centerPlayBtn.type = "button";
   centerPlayBtn.className = "pctrl-center-play";
   centerPlayBtn.hidden = true;
-  centerPlayBtn.innerHTML = icons.play("", 28);
-
-  // Compact Speed popover menu
-  const menuEl = document.createElement("div");
-  menuEl.className = "pctrl-menu";
-  menuEl.setAttribute("role", "dialog");
-  menuEl.hidden = true;
-
-  const speedSection = document.createElement("div");
-  speedSection.className = "pctrl-menu-section";
-  const speedHeader = document.createElement("div");
-  speedHeader.className = "pctrl-menu-section-title";
-  const speedPillsWrap = document.createElement("div");
-  speedPillsWrap.className = "pctrl-speed-pills";
-  const speedPills: { rate: number; btn: HTMLButtonElement }[] = [];
-  SPEED_OPTIONS.forEach((rate) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "pctrl-speed-pill";
-    btn.textContent = `${rate}x`;
-    btn.addEventListener(
-      "click",
-      (e) => {
-        e.stopPropagation();
-        video.playbackRate = rate;
-        closeMenu();
-        syncState();
-        showControls(true);
-      },
-      { signal }
-    );
-    speedPillsWrap.appendChild(btn);
-    speedPills.push({ rate, btn });
-  });
-  speedSection.append(speedHeader, speedPillsWrap);
-  menuEl.appendChild(speedSection);
+  centerPlayBtn.innerHTML = icons.play("", 30);
+  lastCenterKey = "play";
 
   // Bottom bar
   const bar = document.createElement("div");
@@ -196,9 +169,12 @@ export function createPlayerControls(
   const danmakuBtn = document.createElement("button");
   danmakuBtn.type = "button";
   danmakuBtn.className = "pctrl-btn pctrl-danmaku-btn";
-  danmakuBtn.innerHTML = icons.danmaku("", 18);
+  danmakuBtn.innerHTML = icons.danmaku("", 22);
 
-  // Speed selector trigger pill button
+  // Speed selector wrapper + vertical popover menu (anchored cleanly above speedBtn)
+  const speedWrap = document.createElement("div");
+  speedWrap.className = "pctrl-speed-wrap";
+
   const speedBtn = document.createElement("button");
   speedBtn.type = "button";
   speedBtn.className = "pctrl-btn pctrl-speed-btn";
@@ -206,32 +182,78 @@ export function createPlayerControls(
   speedBtn.setAttribute("aria-expanded", "false");
   speedBtn.textContent = "1x";
 
+  const menuEl = document.createElement("div");
+  menuEl.className = "pctrl-menu";
+  menuEl.setAttribute("role", "dialog");
+  menuEl.hidden = true;
+
+  const speedPills: { rate: number; btn: HTMLButtonElement }[] = [];
+  SPEED_OPTIONS.forEach((rate) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pctrl-speed-pill";
+    btn.textContent = `${rate}x`;
+    btn.addEventListener(
+      "click",
+      (e) => {
+        e.stopPropagation();
+        video.playbackRate = rate;
+        closeMenu();
+        syncState();
+        showControls(true);
+        btn.blur();
+      },
+      { signal }
+    );
+    menuEl.appendChild(btn);
+    speedPills.push({ rate, btn });
+  });
+  speedWrap.append(speedBtn, menuEl);
+
   // Direct AI Upscale Fullscreen button (desktop WebGPU/WebGL2 only)
   let upscaleBtn: HTMLButtonElement | null = null;
   if (options.canUpscale) {
     upscaleBtn = document.createElement("button");
     upscaleBtn.type = "button";
     upscaleBtn.className = "pctrl-btn pctrl-upscale-btn";
-    upscaleBtn.innerHTML = icons.aiFullscreen("", 18);
+    upscaleBtn.innerHTML = icons.aiFullscreen("", 22);
   }
 
   const fsBtn = document.createElement("button");
   fsBtn.type = "button";
   fsBtn.className = "pctrl-btn pctrl-fs-btn";
 
-  rightGroup.append(danmakuBtn, speedBtn);
+  rightGroup.append(danmakuBtn, speedWrap);
   if (upscaleBtn) rightGroup.appendChild(upscaleBtn);
   rightGroup.appendChild(fsBtn);
 
   row.append(leftGroup, rightGroup);
   bar.append(progress, row);
 
-  layer.append(hitArea, spinner, centerPlayBtn, menuEl, bar);
+  layer.append(hitArea, spinner, centerPlayBtn, bar);
   container.appendChild(layer);
 
   const isPointOverBar = (clientY: number): boolean => {
     const rect = bar.getBoundingClientRect();
     return rect.height > 0 && clientY >= rect.top && clientY <= rect.bottom;
+  };
+
+  const isPointOverMenu = (clientX: number, clientY: number): boolean => {
+    if (!menuOpen || menuEl.hidden) return false;
+    const rect = menuEl.getBoundingClientRect();
+    return (
+      rect.width > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  };
+
+  const resetPointerState = () => {
+    pointerOverBar = false;
+    lastMouseX = -1;
+    lastMouseY = -1;
   };
 
   const getDuration = (): number => {
@@ -349,11 +371,15 @@ export function createPlayerControls(
     const pct = Math.round(effVol * 100);
     volSlider.value = String(effVol);
     volSlider.style.background = `linear-gradient(to right, #ffffff ${pct}%, rgba(255, 255, 255, 0.25) ${pct}%)`;
-    muteBtn.innerHTML = muted
-      ? icons.volumeX("", 18)
-      : effVol < 0.5
-      ? icons.volume1("", 18)
-      : icons.volume2("", 18);
+    const muteKey = muted ? "x" : effVol < 0.5 ? "1" : "2";
+    if (muteKey !== lastMuteKey) {
+      lastMuteKey = muteKey;
+      muteBtn.innerHTML = muted
+        ? icons.volumeX("", 22)
+        : effVol < 0.5
+        ? icons.volume1("", 22)
+        : icons.volume2("", 22);
+    }
     const muteLabel = muted ? t("player.unmuteAria") : t("player.muteAria");
     muteBtn.setAttribute("aria-label", muteLabel);
     muteBtn.title = muteLabel;
@@ -394,14 +420,22 @@ export function createPlayerControls(
 
   const syncPlaybackStatusVisual = () => {
     const isPaused = video.paused || video.ended;
-    playBtn.innerHTML = isPaused ? icons.play("", 18) : icons.pause("", 18);
+    const playKey = isPaused ? "play" : "pause";
+    if (playKey !== lastPlayKey) {
+      lastPlayKey = playKey;
+      playBtn.innerHTML = isPaused ? icons.play("", 22) : icons.pause("", 22);
+    }
     const playLabel = isPaused ? t("player.playAria") : t("player.pauseAria");
     playBtn.setAttribute("aria-label", playLabel);
     playBtn.title = playLabel;
 
-    centerPlayBtn.innerHTML = video.ended
-      ? icons.refreshCw("", 26)
-      : icons.play("", 28);
+    const centerKey = video.ended ? "replay" : "play";
+    if (centerKey !== lastCenterKey) {
+      lastCenterKey = centerKey;
+      centerPlayBtn.innerHTML = video.ended
+        ? icons.refreshCw("", 28)
+        : icons.play("", 30);
+    }
     centerPlayBtn.setAttribute("aria-label", t("player.playAria"));
     const showCenterPlay =
       video.paused && !isDraggingSeek && (video.ended || video.readyState >= 1);
@@ -415,7 +449,11 @@ export function createPlayerControls(
     spinner.hidden = !showSpin;
 
     const isFs = options.isFullscreen();
-    fsBtn.innerHTML = isFs ? icons.minimize("", 18) : icons.maximize("", 18);
+    const fsKey = isFs ? "min" : "max";
+    if (fsKey !== lastFsKey) {
+      lastFsKey = fsKey;
+      fsBtn.innerHTML = isFs ? icons.minimize("", 22) : icons.maximize("", 22);
+    }
     const fsLabel = isFs
       ? t("player.exitFullscreenAria")
       : t("player.enterFullscreenAria");
@@ -427,7 +465,7 @@ export function createPlayerControls(
     if (destroyed) return;
     progress.setAttribute("aria-label", t("player.seekAria"));
     volSlider.setAttribute("aria-label", t("player.volumeAria"));
-    speedHeader.textContent = t("player.speed");
+    menuEl.setAttribute("aria-label", t("player.speedAria"));
     syncPlaybackStatusVisual();
     syncVolumeVisual();
     syncRightControls();
@@ -466,6 +504,7 @@ export function createPlayerControls(
     el.addEventListener("mousedown", stopEvent, { signal });
     el.addEventListener("dblclick", stopEvent, { signal });
   });
+  menuEl.addEventListener("click", stopEvent, { signal });
 
   bar.addEventListener(
     "mouseenter",
@@ -587,6 +626,7 @@ export function createPlayerControls(
       e.stopPropagation();
       closeMenu();
       options.onToggleFullscreen();
+      syncPlaybackStatusVisual();
       fsBtn.blur();
       showControls(true);
     },
@@ -721,7 +761,7 @@ export function createPlayerControls(
     { signal }
   );
 
-  // Touch & mouse tracking on hitArea + container
+  // Touch & mouse tracking on hitArea + container + window
   container.addEventListener(
     "touchstart",
     () => {
@@ -814,38 +854,40 @@ export function createPlayerControls(
     if ((e as PointerEvent).pointerType === "touch" || isRecentTouch()) {
       return;
     }
-    if (
-      lastMouseX >= 0 &&
-      Math.abs(e.clientX - lastMouseX) < 2 &&
-      Math.abs(e.clientY - lastMouseY) < 2
-    ) {
+    if (e.clientX === lastMouseX && e.clientY === lastMouseY) {
       return;
+    }
+    const inFullscreen = options.isFullscreen();
+    if (!inFullscreen) {
+      const rect = container.getBoundingClientRect();
+      const insideContainer =
+        rect.width > 0 &&
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!insideContainer && !isPointOverMenu(e.clientX, e.clientY)) {
+        return;
+      }
     }
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
-    pointerOverBar = isPointOverBar(e.clientY);
+    pointerOverBar =
+      isPointOverBar(e.clientY) || isPointOverMenu(e.clientX, e.clientY);
     showControls(true);
   };
 
-  container.addEventListener("mousemove", handleMouseMove, { signal });
-  container.addEventListener("pointermove", handleMouseMove, { signal });
-  document.addEventListener(
-    "mousemove",
-    (e: MouseEvent) => {
-      if (options.isFullscreen()) {
-        handleMouseMove(e);
-      }
-    },
-    { signal }
-  );
+  window.addEventListener("mousemove", handleMouseMove, { passive: true, signal });
+  container.addEventListener("pointermove", handleMouseMove, {
+    passive: true,
+    signal,
+  });
 
   container.addEventListener(
     "mouseleave",
     () => {
-      if (isRecentTouch()) return;
-      pointerOverBar = false;
-      lastMouseX = -1;
-      lastMouseY = -1;
+      if (isRecentTouch() || options.isFullscreen()) return;
+      resetPointerState();
       showControls(false);
     },
     { signal }
@@ -928,6 +970,7 @@ export function createPlayerControls(
     syncState,
     syncLang,
     showControls,
+    resetPointerState,
     isMenuOpen: () => menuOpen,
     closeMenu,
     destroy() {

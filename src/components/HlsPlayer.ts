@@ -293,11 +293,22 @@ export function createHlsPlayer(
     return normalizedSrc;
   };
 
+  const getFullscreenElement = (): Element | null =>
+    document.fullscreenElement ||
+    (document as any).webkitFullscreenElement ||
+    (document as any).mozFullScreenElement ||
+    (document as any).msFullscreenElement ||
+    null;
+
   const exitCurrentFullscreen = () => {
     if (document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     } else if ((document as any).webkitExitFullscreen) {
       (document as any).webkitExitFullscreen();
+    } else if ((document as any).mozCancelFullScreen) {
+      (document as any).mozCancelFullScreen();
+    } else if ((document as any).msExitFullscreen) {
+      (document as any).msExitFullscreen();
     }
   };
 
@@ -323,32 +334,15 @@ export function createHlsPlayer(
       (el as any).webkitRequestFullscreen();
       return true;
     }
+    if ((el as any).mozRequestFullScreen) {
+      (el as any).mozRequestFullScreen();
+      return true;
+    }
+    if ((el as any).msRequestFullscreen) {
+      (el as any).msRequestFullscreen();
+      return true;
+    }
     return false;
-  };
-
-  const toggleNormalFullscreen = () => {
-    const fsEl =
-      document.fullscreenElement || (document as any).webkitFullscreenElement;
-    if (fsEl) {
-      exitingAllFullscreen = true;
-      isContainerFullscreen = false;
-      if (isUpscaleMode) disableUpscaleFullscreen();
-      exitCurrentFullscreen();
-      return;
-    }
-    if ((video as any).webkitDisplayingFullscreen) {
-      try {
-        (video as any).webkitExitFullscreen?.();
-      } catch {}
-      return;
-    }
-    if (!requestElementFullscreen(container)) {
-      if (typeof (video as any).webkitEnterFullscreen === "function") {
-        try {
-          (video as any).webkitEnterFullscreen();
-        } catch {}
-      }
-    }
   };
 
   const disableUpscaleFullscreen = () => {
@@ -358,16 +352,46 @@ export function createHlsPlayer(
     controls?.syncState();
   };
 
-  const toggleUpscale = () => {
-    if (destroyed || !upscaler) return;
-    exitingAllFullscreen = false;
-    if (isUpscaleMode) {
-      disableUpscaleFullscreen();
+  const toggleNormalFullscreen = () => {
+    const fsEl = getFullscreenElement();
+    if (fsEl) {
+      exitingAllFullscreen = true;
+      isContainerFullscreen = false;
+      if (isUpscaleMode) disableUpscaleFullscreen();
+      exitCurrentFullscreen();
+      controls?.syncState();
       return;
     }
-    const fsEl =
-      document.fullscreenElement || (document as any).webkitFullscreenElement;
+    if ((video as any).webkitDisplayingFullscreen) {
+      try {
+        (video as any).webkitExitFullscreen?.();
+      } catch {}
+      return;
+    }
+    exitingAllFullscreen = false;
+    if (!requestElementFullscreen(container)) {
+      if (typeof (video as any).webkitEnterFullscreen === "function") {
+        try {
+          (video as any).webkitEnterFullscreen();
+        } catch {}
+      }
+    }
+  };
+
+  const toggleUpscale = () => {
+    if (destroyed || !upscaler) return;
+    const fsEl = getFullscreenElement();
+    if (isUpscaleMode) {
+      disableUpscaleFullscreen();
+      if (fsEl) {
+        exitingAllFullscreen = true;
+        isContainerFullscreen = false;
+        exitCurrentFullscreen();
+      }
+      return;
+    }
     if (fsEl === container) {
+      exitingAllFullscreen = false;
       isUpscaleMode = true;
       upscaler.setEnabled(true);
       controls?.syncState();
@@ -378,6 +402,7 @@ export function createHlsPlayer(
       return;
     }
 
+    exitingAllFullscreen = false;
     isUpscaleMode = true;
     upscaler.setEnabled(true);
     if (!requestElementFullscreen(container, disableUpscaleFullscreen)) {
@@ -432,9 +457,7 @@ export function createHlsPlayer(
     onToggleDanmaku: options.onToggleDanmaku,
     isFullscreen: () =>
       Boolean(
-        document.fullscreenElement ||
-          (document as any).webkitFullscreenElement ||
-          (video as any).webkitDisplayingFullscreen
+        getFullscreenElement() || (video as any).webkitDisplayingFullscreen
       ),
     onToggleFullscreen: toggleNormalFullscreen,
   });
@@ -732,8 +755,7 @@ export function createHlsPlayer(
   );
 
   const handleFullscreenChange = () => {
-    const fsEl =
-      document.fullscreenElement || (document as any).webkitFullscreenElement;
+    const fsEl = getFullscreenElement();
     if (exitingAllFullscreen) {
       if (!fsEl) {
         exitingAllFullscreen = false;
@@ -762,6 +784,7 @@ export function createHlsPlayer(
       isContainerFullscreen = false;
       exitCurrentFullscreen();
     }
+    controls?.resetPointerState();
     controls?.syncState();
     controls?.showControls(true);
   };
