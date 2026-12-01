@@ -438,14 +438,9 @@ export function mount(
   nowPlayingCoverEl.className = "player-now-playing-cover";
   nowPlayingCoverEl.setAttribute("aria-hidden", "true");
 
-  const nowPlayingTextEl = document.createElement("div");
-  nowPlayingTextEl.className = "player-now-playing-text";
   const nowPlayingTitleEl = document.createElement("div");
   nowPlayingTitleEl.className = "player-now-playing-title";
-  const nowPlayingYearEl = document.createElement("div");
-  nowPlayingYearEl.className = "player-now-playing-year tabular-nums";
-  nowPlayingTextEl.append(nowPlayingTitleEl, nowPlayingYearEl);
-  nowPlayingEl.append(nowPlayingCoverEl, nowPlayingTextEl);
+  nowPlayingEl.append(nowPlayingCoverEl, nowPlayingTitleEl);
   backBtnWrap.appendChild(nowPlayingEl);
 
   let renderedNowPlayingCover = "__init__";
@@ -463,10 +458,6 @@ export function mount(
       : details.is_chinese_origin && zh
       ? zh
       : en || zh || raw;
-    const year = (details.release_date || details.first_air_date || "").slice(
-      0,
-      4
-    );
     const imgPath = details.poster_path || details.backdrop_path;
     const coverKey = imgPath
       ? `https://image.tmdb.org/t/p/w185${imgPath}`
@@ -486,8 +477,6 @@ export function mount(
       }
     }
     nowPlayingTitleEl.textContent = displayTitle || t("common.untitled");
-    nowPlayingYearEl.textContent = year;
-    nowPlayingYearEl.hidden = !year;
     nowPlayingEl.hidden = false;
   }
 

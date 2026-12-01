@@ -799,24 +799,47 @@ export function createHlsPlayer(
             ".player-bottom-bar, .back-btn, .episodes-popover, .modal-backdrop, .pctrl-menu, .pctrl-progress"
           )
         );
+      const inPlayerControls = Boolean(
+        activeEl?.closest(".pctrl-menu, .pctrl-bar")
+      );
       if (
-        !document.fullscreenElement &&
-        isInteractiveControl &&
-        (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight")
+        (!document.fullscreenElement &&
+          isInteractiveControl &&
+          (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight")) ||
+        (inPlayerControls &&
+          (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight"))
       ) {
         return;
       }
 
-      if (e.code === "Space") {
+      const keyCode = e.keyCode || (e as any).which || 0;
+      if (e.code === "Space" || e.code === "MediaPlayPause" || keyCode === 10252) {
         e.preventDefault();
         if (video.paused) video.play().catch(() => {});
         else video.pause();
-      } else if (e.code === "ArrowRight") {
+        controls?.showControls(true);
+      } else if (e.code === "MediaPlay" || keyCode === 415) {
+        e.preventDefault();
+        video.play().catch(() => {});
+        controls?.showControls(true);
+      } else if (e.code === "MediaPause" || keyCode === 19) {
+        e.preventDefault();
+        video.pause();
+        controls?.showControls(true);
+      } else if (
+        e.code === "ArrowRight" ||
+        e.code === "MediaFastForward" ||
+        keyCode === 417
+      ) {
         e.preventDefault();
         video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
         controls?.syncState();
         controls?.showControls(true);
-      } else if (e.code === "ArrowLeft") {
+      } else if (
+        e.code === "ArrowLeft" ||
+        e.code === "MediaRewind" ||
+        keyCode === 412
+      ) {
         e.preventDefault();
         video.currentTime = Math.max(0, video.currentTime - 10);
         controls?.syncState();

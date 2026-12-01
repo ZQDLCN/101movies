@@ -60,6 +60,15 @@ export function createPlayerControls(
   let isBuffering = false;
   let activeSeekPointerId: number | null = null;
 
+  let lastTouchAt = 0;
+  let lastMouseX = -1;
+  let lastMouseY = -1;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchTapCandidate = false;
+
+  const isRecentTouch = () => Date.now() - lastTouchAt < 700;
+
   const layer = document.createElement("div");
   layer.className = "pctrl-layer";
 
@@ -80,53 +89,12 @@ export function createPlayerControls(
   centerPlayBtn.hidden = true;
   centerPlayBtn.innerHTML = icons.play("", 28);
 
-  // Settings popover menu
+  // Compact Speed popover menu
   const menuEl = document.createElement("div");
   menuEl.className = "pctrl-menu";
   menuEl.setAttribute("role", "dialog");
   menuEl.hidden = true;
 
-  // Danmaku row (desktop + Chinese UI only)
-  const danmakuRow = document.createElement("button");
-  danmakuRow.type = "button";
-  danmakuRow.className = "pctrl-menu-row";
-  danmakuRow.setAttribute("role", "switch");
-  const danmakuRowLeft = document.createElement("span");
-  danmakuRowLeft.className = "pctrl-menu-row-left";
-  danmakuRowLeft.innerHTML = icons.danmaku("pctrl-menu-icon", 16);
-  const danmakuLabelEl = document.createElement("span");
-  danmakuLabelEl.className = "pctrl-menu-label";
-  const danmakuKbd = document.createElement("kbd");
-  danmakuKbd.className = "pctrl-kbd";
-  danmakuKbd.textContent = "D";
-  danmakuRowLeft.append(danmakuLabelEl, danmakuKbd);
-  const danmakuSwitch = document.createElement("span");
-  danmakuSwitch.className = "pctrl-switch";
-  danmakuSwitch.innerHTML = `<span class="pctrl-switch-thumb"></span>`;
-  danmakuRow.append(danmakuRowLeft, danmakuSwitch);
-
-  // AI Upscale row (desktop WebGPU/WebGL2 only)
-  let upscaleRow: HTMLButtonElement | null = null;
-  let upscaleLabelEl: HTMLSpanElement | null = null;
-  let upscaleSwitch: HTMLSpanElement | null = null;
-  if (options.canUpscale) {
-    upscaleRow = document.createElement("button");
-    upscaleRow.type = "button";
-    upscaleRow.className = "pctrl-menu-row";
-    upscaleRow.setAttribute("role", "switch");
-    const left = document.createElement("span");
-    left.className = "pctrl-menu-row-left";
-    left.innerHTML = icons.sparkles("pctrl-menu-icon", 16);
-    upscaleLabelEl = document.createElement("span");
-    upscaleLabelEl.className = "pctrl-menu-label";
-    left.appendChild(upscaleLabelEl);
-    upscaleSwitch = document.createElement("span");
-    upscaleSwitch.className = "pctrl-switch";
-    upscaleSwitch.innerHTML = `<span class="pctrl-switch-thumb"></span>`;
-    upscaleRow.append(left, upscaleSwitch);
-  }
-
-  // Speed selector section
   const speedSection = document.createElement("div");
   speedSection.className = "pctrl-menu-section";
   const speedHeader = document.createElement("div");
@@ -144,8 +112,9 @@ export function createPlayerControls(
       (e) => {
         e.stopPropagation();
         video.playbackRate = rate;
+        closeMenu();
         syncState();
-        showControls(false);
+        showControls(true);
       },
       { signal }
     );
@@ -153,47 +122,7 @@ export function createPlayerControls(
     speedPills.push({ rate, btn });
   });
   speedSection.append(speedHeader, speedPillsWrap);
-
-  // Picture-in-Picture row (where supported)
-  const canPip =
-    typeof document !== "undefined" &&
-    Boolean((document as any).pictureInPictureEnabled) &&
-    typeof (video as any).requestPictureInPicture === "function";
-  let pipRow: HTMLButtonElement | null = null;
-  let pipLabelEl: HTMLSpanElement | null = null;
-  if (canPip) {
-    pipRow = document.createElement("button");
-    pipRow.type = "button";
-    pipRow.className = "pctrl-menu-row";
-    const left = document.createElement("span");
-    left.className = "pctrl-menu-row-left";
-    left.innerHTML = icons.pip("pctrl-menu-icon", 16);
-    pipLabelEl = document.createElement("span");
-    pipLabelEl.className = "pctrl-menu-label";
-    left.appendChild(pipLabelEl);
-    pipRow.appendChild(left);
-    pipRow.addEventListener(
-      "click",
-      (e) => {
-        e.stopPropagation();
-        closeMenu();
-        try {
-          if ((document as any).pictureInPictureElement === video) {
-            void (document as any).exitPictureInPicture?.();
-          } else {
-            void (video as any).requestPictureInPicture?.();
-          }
-        } catch {}
-        pipRow?.blur();
-      },
-      { signal }
-    );
-  }
-
-  menuEl.appendChild(danmakuRow);
-  if (upscaleRow) menuEl.appendChild(upscaleRow);
   menuEl.appendChild(speedSection);
-  if (pipRow) menuEl.appendChild(pipRow);
 
   // Bottom bar
   const bar = document.createElement("div");
@@ -263,28 +192,48 @@ export function createPlayerControls(
   const rightGroup = document.createElement("div");
   rightGroup.className = "pctrl-right";
 
-  const settingsBtn = document.createElement("button");
-  settingsBtn.type = "button";
-  settingsBtn.className = "pctrl-btn pctrl-settings-btn";
-  settingsBtn.setAttribute("aria-haspopup", "dialog");
-  settingsBtn.setAttribute("aria-expanded", "false");
-  settingsBtn.innerHTML = `${icons.settings("", 18)}<span class="pctrl-settings-dot" hidden></span>`;
-  const settingsDot = settingsBtn.querySelector<HTMLSpanElement>(
-    ".pctrl-settings-dot"
-  )!;
+  // Direct Danmaku toggle button (desktop + Chinese UI only)
+  const danmakuBtn = document.createElement("button");
+  danmakuBtn.type = "button";
+  danmakuBtn.className = "pctrl-btn pctrl-danmaku-btn";
+  danmakuBtn.innerHTML = icons.danmaku("", 18);
+
+  // Speed selector trigger pill button
+  const speedBtn = document.createElement("button");
+  speedBtn.type = "button";
+  speedBtn.className = "pctrl-btn pctrl-speed-btn";
+  speedBtn.setAttribute("aria-haspopup", "dialog");
+  speedBtn.setAttribute("aria-expanded", "false");
+  speedBtn.textContent = "1x";
+
+  // Direct AI Upscale Fullscreen button (desktop WebGPU/WebGL2 only)
+  let upscaleBtn: HTMLButtonElement | null = null;
+  if (options.canUpscale) {
+    upscaleBtn = document.createElement("button");
+    upscaleBtn.type = "button";
+    upscaleBtn.className = "pctrl-btn pctrl-upscale-btn";
+    upscaleBtn.innerHTML = icons.aiFullscreen("", 18);
+  }
 
   const fsBtn = document.createElement("button");
   fsBtn.type = "button";
   fsBtn.className = "pctrl-btn pctrl-fs-btn";
 
-  rightGroup.append(settingsBtn, fsBtn);
+  rightGroup.append(danmakuBtn, speedBtn);
+  if (upscaleBtn) rightGroup.appendChild(upscaleBtn);
+  rightGroup.appendChild(fsBtn);
+
   row.append(leftGroup, rightGroup);
   bar.append(progress, row);
 
   layer.append(hitArea, spinner, centerPlayBtn, menuEl, bar);
   container.appendChild(layer);
 
-  // Helper queries & visual syncing
+  const isPointOverBar = (clientY: number): boolean => {
+    const rect = bar.getBoundingClientRect();
+    return rect.height > 0 && clientY >= rect.top && clientY <= rect.bottom;
+  };
+
   const getDuration = (): number => {
     const dur = video.duration;
     return Number.isFinite(dur) && dur > 0 ? dur : 0;
@@ -314,6 +263,7 @@ export function createPlayerControls(
     if (keepOpen || pinned) {
       setControlsVisibleClass(true);
       if (!pinned) {
+        const delayMs = isRecentTouch() ? 3500 : 2500;
         controlsTimer = setTimeout(() => {
           if (
             !destroyed &&
@@ -325,7 +275,7 @@ export function createPlayerControls(
           ) {
             setControlsVisibleClass(false);
           }
-        }, 2500);
+        }, delayMs);
       }
     } else {
       setControlsVisibleClass(false);
@@ -344,18 +294,18 @@ export function createPlayerControls(
     if (!menuOpen) return;
     menuOpen = false;
     menuEl.hidden = true;
-    settingsBtn.setAttribute("aria-expanded", "false");
-    settingsBtn.classList.remove("is-open");
+    speedBtn.setAttribute("aria-expanded", "false");
+    speedBtn.classList.remove("is-open");
     showControls(true);
   };
 
   const openMenu = () => {
     if (menuOpen) return;
     menuOpen = true;
-    syncMenuRows();
+    syncRightControls();
     menuEl.hidden = false;
-    settingsBtn.setAttribute("aria-expanded", "true");
-    settingsBtn.classList.add("is-open");
+    speedBtn.setAttribute("aria-expanded", "true");
+    speedBtn.classList.add("is-open");
     showControls(true);
   };
 
@@ -376,7 +326,6 @@ export function createPlayerControls(
       `${formatTime(cur)} / ${formatTime(dur)}`
     );
 
-    // Buffered range containing or after cur
     let bufferedEnd = 0;
     try {
       for (let i = 0; i < video.buffered.length; i++) {
@@ -410,29 +359,37 @@ export function createPlayerControls(
     muteBtn.title = muteLabel;
   };
 
-  const syncMenuRows = () => {
+  const syncRightControls = () => {
     const dmAllowed = options.isDanmakuAllowed();
     const dmActive = dmAllowed && options.isDanmakuActive();
-    danmakuRow.hidden = !dmAllowed;
-    danmakuRow.setAttribute("aria-checked", String(dmActive));
-    danmakuSwitch.classList.toggle("is-on", dmActive);
-
-    const upActive = Boolean(options.canUpscale && options.isUpscaleActive());
-    if (upscaleRow && upscaleSwitch) {
-      upscaleRow.setAttribute("aria-checked", String(upActive));
-      upscaleSwitch.classList.toggle("is-on", upActive);
-    }
+    danmakuBtn.hidden = !dmAllowed;
+    danmakuBtn.classList.toggle("is-active", dmActive);
+    danmakuBtn.setAttribute("aria-pressed", String(dmActive));
+    const dmLabel = dmActive
+      ? t("player.danmakuAriaOn")
+      : t("player.danmakuAriaOff");
+    danmakuBtn.setAttribute("aria-label", dmLabel);
+    danmakuBtn.title = dmLabel;
 
     const rate = video.playbackRate || 1;
+    speedBtn.textContent = `${rate}x`;
+    speedBtn.classList.toggle("is-active", Math.abs(rate - 1) >= 0.01);
+    speedBtn.setAttribute("aria-label", t("player.speedAria"));
+    speedBtn.title = t("player.speedAria");
+
     speedPills.forEach((item) => {
       const isCurrent = Math.abs(item.rate - rate) < 0.01;
       item.btn.classList.toggle("is-active", isCurrent);
       item.btn.setAttribute("aria-pressed", String(isCurrent));
     });
 
-    const hasActiveSetting =
-      dmActive || upActive || Math.abs(rate - 1) >= 0.01;
-    settingsDot.hidden = !hasActiveSetting;
+    if (upscaleBtn) {
+      const upActive = Boolean(options.canUpscale && options.isUpscaleActive());
+      upscaleBtn.classList.toggle("is-active", upActive);
+      upscaleBtn.setAttribute("aria-pressed", String(upActive));
+      upscaleBtn.setAttribute("aria-label", t("player.upscaleAria"));
+      upscaleBtn.title = t("player.upscaleAria");
+    }
   };
 
   const syncPlaybackStatusVisual = () => {
@@ -470,15 +427,10 @@ export function createPlayerControls(
     if (destroyed) return;
     progress.setAttribute("aria-label", t("player.seekAria"));
     volSlider.setAttribute("aria-label", t("player.volumeAria"));
-    settingsBtn.setAttribute("aria-label", t("player.settingsAria"));
-    settingsBtn.title = t("player.settingsAria");
-    danmakuLabelEl.textContent = t("player.danmaku");
-    if (upscaleLabelEl) upscaleLabelEl.textContent = t("player.upscaleLabel");
     speedHeader.textContent = t("player.speed");
-    if (pipLabelEl) pipLabelEl.textContent = t("player.pip");
     syncPlaybackStatusVisual();
     syncVolumeVisual();
-    syncMenuRows();
+    syncRightControls();
   };
 
   const syncState = () => {
@@ -486,10 +438,9 @@ export function createPlayerControls(
     syncPlaybackStatusVisual();
     syncProgressVisual();
     syncVolumeVisual();
-    syncMenuRows();
+    syncRightControls();
   };
 
-  // Playback actions
   const togglePlay = () => {
     if (video.paused || video.ended) {
       video.play().catch(() => {});
@@ -500,22 +451,35 @@ export function createPlayerControls(
 
   // Prevent bar/menu clicks from bubbling into hitArea or container handlers
   [bar, menuEl, centerPlayBtn].forEach((el) => {
-    el.addEventListener("pointerdown", stopEvent, { signal });
+    el.addEventListener(
+      "pointerdown",
+      (e: PointerEvent) => {
+        e.stopPropagation();
+        if (e.pointerType === "touch") {
+          lastTouchAt = Date.now();
+          pointerOverBar = false;
+          showControls(true);
+        }
+      },
+      { signal }
+    );
     el.addEventListener("mousedown", stopEvent, { signal });
     el.addEventListener("dblclick", stopEvent, { signal });
   });
 
   bar.addEventListener(
-    "pointerenter",
+    "mouseenter",
     () => {
+      if (isRecentTouch()) return;
       pointerOverBar = true;
       showControls(true);
     },
     { signal }
   );
   bar.addEventListener(
-    "pointerleave",
+    "mouseleave",
     () => {
+      if (isRecentTouch()) return;
       pointerOverBar = false;
       showControls(true);
     },
@@ -528,6 +492,7 @@ export function createPlayerControls(
       e.stopPropagation();
       togglePlay();
       playBtn.blur();
+      showControls(true);
     },
     { signal }
   );
@@ -542,6 +507,7 @@ export function createPlayerControls(
       }
       video.play().catch(() => {});
       centerPlayBtn.blur();
+      showControls(true);
     },
     { signal }
   );
@@ -558,6 +524,7 @@ export function createPlayerControls(
       }
       syncVolumeVisual();
       muteBtn.blur();
+      showControls(true);
     },
     { signal }
   );
@@ -570,42 +537,45 @@ export function createPlayerControls(
         video.volume = Math.max(0, Math.min(1, val));
         video.muted = video.volume === 0;
         syncVolumeVisual();
+        showControls(true);
       }
     },
     { signal }
   );
 
-  settingsBtn.addEventListener(
+  danmakuBtn.addEventListener(
+    "click",
+    (e) => {
+      e.stopPropagation();
+      options.onToggleDanmaku?.();
+      syncRightControls();
+      danmakuBtn.blur();
+      showControls(true);
+    },
+    { signal }
+  );
+
+  speedBtn.addEventListener(
     "click",
     (e) => {
       e.stopPropagation();
       if (menuOpen) closeMenu();
       else openMenu();
-      settingsBtn.blur();
+      speedBtn.blur();
     },
     { signal }
   );
 
-  danmakuRow.addEventListener(
-    "click",
-    (e) => {
-      e.stopPropagation();
-      options.onToggleDanmaku?.();
-      syncMenuRows();
-    },
-    { signal }
-  );
-
-  if (upscaleRow) {
-    upscaleRow.addEventListener(
+  if (upscaleBtn) {
+    upscaleBtn.addEventListener(
       "click",
       (e) => {
         e.stopPropagation();
-        if (!options.isFullscreen() && !options.isUpscaleActive()) {
-          closeMenu();
-        }
+        closeMenu();
         options.onToggleUpscale();
         syncState();
+        upscaleBtn?.blur();
+        showControls(true);
       },
       { signal }
     );
@@ -618,6 +588,7 @@ export function createPlayerControls(
       closeMenu();
       options.onToggleFullscreen();
       fsBtn.blur();
+      showControls(true);
     },
     { signal }
   );
@@ -649,6 +620,10 @@ export function createPlayerControls(
     (e: PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.pointerType === "touch") {
+        lastTouchAt = Date.now();
+        pointerOverBar = false;
+      }
       const dur = getDuration();
       if (dur <= 0) return;
       isDraggingSeek = true;
@@ -681,7 +656,7 @@ export function createPlayerControls(
         }
         return;
       }
-      if (e.pointerType !== "touch") {
+      if (e.pointerType !== "touch" && !isRecentTouch()) {
         updateTooltip(e.clientX);
       }
     },
@@ -704,6 +679,10 @@ export function createPlayerControls(
         video.currentTime = Math.max(0, Math.min(dur, dragTime));
       } catch {}
     }
+    if (e.pointerType === "touch") {
+      lastTouchAt = Date.now();
+      pointerOverBar = false;
+    }
     syncState();
     showControls(true);
   };
@@ -711,7 +690,7 @@ export function createPlayerControls(
   progress.addEventListener("pointerup", finishSeekDrag, { signal });
   progress.addEventListener("pointercancel", finishSeekDrag, { signal });
   progress.addEventListener(
-    "pointerleave",
+    "mouseleave",
     () => {
       if (!isDraggingSeek) {
         progressTooltip.hidden = true;
@@ -742,22 +721,59 @@ export function createPlayerControls(
     { signal }
   );
 
-  // Surface tap / click / double-click interactions
+  // Touch & mouse tracking on hitArea + container
+  container.addEventListener(
+    "touchstart",
+    () => {
+      lastTouchAt = Date.now();
+      pointerOverBar = false;
+    },
+    { passive: true, signal }
+  );
+
   hitArea.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
       if (e.pointerType === "touch") {
-        e.preventDefault();
-        if (menuOpen) {
-          closeMenu();
-          return;
-        }
-        if (container.classList.contains("is-controls-visible") && !video.paused) {
-          hideControlsNow();
-        } else {
-          showControls(true);
-        }
+        lastTouchAt = Date.now();
+        pointerOverBar = false;
+        touchStartX = e.clientX;
+        touchStartY = e.clientY;
+        touchTapCandidate = true;
       }
+    },
+    { signal }
+  );
+
+  hitArea.addEventListener(
+    "pointerup",
+    (e: PointerEvent) => {
+      if (e.pointerType !== "touch" || !touchTapCandidate) return;
+      touchTapCandidate = false;
+      lastTouchAt = Date.now();
+      pointerOverBar = false;
+      const dx = Math.abs(e.clientX - touchStartX);
+      const dy = Math.abs(e.clientY - touchStartY);
+      if (dx >= 14 || dy >= 14) return;
+      if (menuOpen) {
+        closeMenu();
+        showControls(true);
+      } else if (
+        container.classList.contains("is-controls-visible") &&
+        !video.paused
+      ) {
+        hideControlsNow();
+      } else {
+        showControls(true);
+      }
+    },
+    { signal }
+  );
+
+  hitArea.addEventListener(
+    "pointercancel",
+    () => {
+      touchTapCandidate = false;
     },
     { signal }
   );
@@ -765,12 +781,11 @@ export function createPlayerControls(
   hitArea.addEventListener(
     "click",
     (e: MouseEvent) => {
+      if (isRecentTouch() || (e as any).pointerType === "touch") return;
       if (menuOpen) {
         closeMenu();
         return;
       }
-      // Ignore synthetic click immediately following touch tap (handled in pointerdown)
-      if ((e as any).pointerType === "touch") return;
       if (singleClickTimer) clearTimeout(singleClickTimer);
       singleClickTimer = setTimeout(() => {
         singleClickTimer = null;
@@ -783,6 +798,7 @@ export function createPlayerControls(
   hitArea.addEventListener(
     "dblclick",
     (e: MouseEvent) => {
+      if (isRecentTouch()) return;
       e.preventDefault();
       if (singleClickTimer) {
         clearTimeout(singleClickTimer);
@@ -794,34 +810,57 @@ export function createPlayerControls(
     { signal }
   );
 
-  container.addEventListener(
-    "pointermove",
-    (e: PointerEvent) => {
-      if (e.pointerType === "touch") return;
-      showControls(true);
+  const handleMouseMove = (e: MouseEvent | PointerEvent) => {
+    if ((e as PointerEvent).pointerType === "touch" || isRecentTouch()) {
+      return;
+    }
+    if (
+      lastMouseX >= 0 &&
+      Math.abs(e.clientX - lastMouseX) < 2 &&
+      Math.abs(e.clientY - lastMouseY) < 2
+    ) {
+      return;
+    }
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+    pointerOverBar = isPointOverBar(e.clientY);
+    showControls(true);
+  };
+
+  container.addEventListener("mousemove", handleMouseMove, { signal });
+  container.addEventListener("pointermove", handleMouseMove, { signal });
+  document.addEventListener(
+    "mousemove",
+    (e: MouseEvent) => {
+      if (options.isFullscreen()) {
+        handleMouseMove(e);
+      }
     },
     { signal }
   );
 
   container.addEventListener(
-    "pointerleave",
+    "mouseleave",
     () => {
+      if (isRecentTouch()) return;
       pointerOverBar = false;
+      lastMouseX = -1;
+      lastMouseY = -1;
       showControls(false);
     },
     { signal }
   );
 
-  // Outside click & Escape close settings popover
+  // Show control bar when navigating inside via Smart TV / keyboard focus
+  container.addEventListener("focusin", () => showControls(true), { signal });
+
+  // Outside click & Escape close speed popover
   document.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
       if (!menuOpen) return;
       const target = e.target as Node | null;
-      if (
-        target &&
-        (menuEl.contains(target) || settingsBtn.contains(target))
-      ) {
+      if (target && (menuEl.contains(target) || speedBtn.contains(target))) {
         return;
       }
       closeMenu();
@@ -877,7 +916,7 @@ export function createPlayerControls(
   video.addEventListener("ended", onVideoPauseOrEnd, { signal });
   video.addEventListener("error", onReady, { signal });
   video.addEventListener("volumechange", syncVolumeVisual, { signal });
-  video.addEventListener("ratechange", syncMenuRows, { signal });
+  video.addEventListener("ratechange", syncRightControls, { signal });
 
   onLangChange(syncLang, signal);
 
