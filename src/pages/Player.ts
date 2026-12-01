@@ -9,10 +9,7 @@ import {
   HlsPlayerController,
   preloadHlsLibrary,
 } from "../components/HlsPlayer";
-import {
-  isAnimationTitle,
-  isDesktopUpscaleSupported,
-} from "../components/VideoUpscaler";
+import { isAnimationTitle } from "../components/VideoUpscaler";
 import {
   formatEpisodeLabel,
   getLocalizedGenreName,
@@ -420,38 +417,6 @@ export function mount(
   backBtn.addEventListener("click", handleBack, { signal });
   backBtnWrap.appendChild(backBtn);
 
-  let upscaleBtn: HTMLButtonElement | null = null;
-  const syncUpscaleBtnVisibility = (isPlayerMounted: boolean) => {
-    if (!upscaleBtn) return;
-    upscaleBtn.hidden = !isPlayerMounted;
-  };
-
-  if (isDesktopUpscaleSupported()) {
-    upscaleBtn = document.createElement("button");
-    upscaleBtn.type = "button";
-    upscaleBtn.className = "back-btn upscale-btn";
-    upscaleBtn.setAttribute("aria-label", t("player.upscaleAria"));
-    upscaleBtn.tabIndex = 0;
-    upscaleBtn.innerHTML = `<span class="back-btn-inner">${icons.maximize(
-      "back-btn-icon",
-      18
-    )}<span>${escapeHtml(t("player.upscale"))}</span></span>`;
-    upscaleBtn.hidden = true;
-    upscaleBtn.addEventListener("mousedown", (e) => e.stopPropagation(), {
-      signal,
-    });
-    upscaleBtn.addEventListener(
-      "click",
-      () => {
-        if (!isPlaying) return;
-        hlsController?.enterUpscaleFullscreen();
-        upscaleBtn?.blur();
-      },
-      { signal }
-    );
-    backBtnWrap.appendChild(upscaleBtn);
-  }
-
   const desktopDanmakuSupported = isDesktopDanmakuSupported();
   let danmakuPrefEnabled = desktopDanmakuSupported
     ? readDanmakuPreference()
@@ -465,42 +430,65 @@ export function mount(
   const isDanmakuEffectivelyOn = () =>
     isDanmakuAllowedNow() && danmakuPrefEnabled;
 
-  let danmakuBtn: HTMLButtonElement | null = null;
-  const syncDanmakuBtn = (isPlayerMounted: boolean) => {
-    if (!danmakuBtn) return;
-    const allowed = isPlayerMounted && isDanmakuAllowedNow();
-    danmakuBtn.hidden = !allowed;
-    const active = allowed && danmakuPrefEnabled;
-    danmakuBtn.classList.toggle("is-active", active);
-    danmakuBtn.setAttribute("aria-pressed", String(active));
-    danmakuBtn.setAttribute(
-      "aria-label",
-      active ? t("player.danmakuAriaOn") : t("player.danmakuAriaOff")
-    );
-  };
+  const nowPlayingEl = document.createElement("div");
+  nowPlayingEl.className = "player-now-playing";
+  nowPlayingEl.hidden = true;
 
-  if (desktopDanmakuSupported) {
-    danmakuBtn = document.createElement("button");
-    danmakuBtn.type = "button";
-    danmakuBtn.className = "back-btn danmaku-btn";
-    danmakuBtn.tabIndex = 0;
-    danmakuBtn.innerHTML = `<span class="back-btn-inner">${icons.danmaku(
-      "back-btn-icon",
-      18
-    )}<span>${escapeHtml(t("player.danmaku"))}</span></span>`;
-    danmakuBtn.hidden = true;
-    danmakuBtn.addEventListener("mousedown", (e) => e.stopPropagation(), {
-      signal,
-    });
-    danmakuBtn.addEventListener(
-      "click",
-      () => {
-        toggleDanmaku();
-        danmakuBtn?.blur();
-      },
-      { signal }
+  const nowPlayingCoverEl = document.createElement("div");
+  nowPlayingCoverEl.className = "player-now-playing-cover";
+  nowPlayingCoverEl.setAttribute("aria-hidden", "true");
+
+  const nowPlayingTextEl = document.createElement("div");
+  nowPlayingTextEl.className = "player-now-playing-text";
+  const nowPlayingTitleEl = document.createElement("div");
+  nowPlayingTitleEl.className = "player-now-playing-title";
+  const nowPlayingYearEl = document.createElement("div");
+  nowPlayingYearEl.className = "player-now-playing-year tabular-nums";
+  nowPlayingTextEl.append(nowPlayingTitleEl, nowPlayingYearEl);
+  nowPlayingEl.append(nowPlayingCoverEl, nowPlayingTextEl);
+  backBtnWrap.appendChild(nowPlayingEl);
+
+  let renderedNowPlayingCover = "__init__";
+  function syncNowPlayingBadge(isPlayerMounted: boolean) {
+    if (!isPlayerMounted || !details || (!details.title && !details.name)) {
+      nowPlayingEl.hidden = true;
+      return;
+    }
+    const zhMode = isZh();
+    const raw = details.title || details.name || "";
+    const en = details.en_title || raw;
+    const zh = details.zh_title || cleanDisplayZhTitle(sources[0]?.vodName);
+    const displayTitle = zhMode
+      ? zh || en || raw
+      : details.is_chinese_origin && zh
+      ? zh
+      : en || zh || raw;
+    const year = (details.release_date || details.first_air_date || "").slice(
+      0,
+      4
     );
-    backBtnWrap.appendChild(danmakuBtn);
+    const imgPath = details.poster_path || details.backdrop_path;
+    const coverKey = imgPath
+      ? `https://image.tmdb.org/t/p/w185${imgPath}`
+      : `fallback:${type}`;
+    if (renderedNowPlayingCover !== coverKey) {
+      renderedNowPlayingCover = coverKey;
+      if (imgPath) {
+        const img = document.createElement("img");
+        img.src = coverKey;
+        img.alt = "";
+        img.referrerPolicy = "no-referrer";
+        img.decoding = "async";
+        nowPlayingCoverEl.replaceChildren(img);
+      } else {
+        nowPlayingCoverEl.innerHTML =
+          type === "tv" ? icons.tv() : icons.film();
+      }
+    }
+    nowPlayingTitleEl.textContent = displayTitle || t("common.untitled");
+    nowPlayingYearEl.textContent = year;
+    nowPlayingYearEl.hidden = !year;
+    nowPlayingEl.hidden = false;
   }
 
   const stageEl = document.createElement("div");
@@ -1377,7 +1365,6 @@ export function mount(
     const isPlayerMounted = Boolean(
       isPlaying && hlsController && derived.activeStreamUrl
     );
-    syncDanmakuBtn(isPlayerMounted);
 
     if (!isPlayerMounted || !hlsController || !isDanmakuEffectivelyOn()) {
       abortDanmakuFetch();
@@ -1476,8 +1463,7 @@ export function mount(
     if (signal.aborted) return;
     const derived = getDerivedState();
     const isPlayerMounted = Boolean(isPlaying && derived.activeStreamUrl);
-    syncUpscaleBtnVisibility(isPlayerMounted);
-    syncDanmakuBtn(isPlayerMounted);
+    syncNowPlayingBadge(isPlayerMounted);
 
     // Playing state: maintain active HLS video instance unless URL or proxy pass changed
     if (isPlayerMounted && derived.activeStreamUrl) {
@@ -1504,6 +1490,7 @@ export function mount(
         initialTime: initialSeekTime,
         isAnimation: isAnimationTitle(details),
         danmakuEnabled: isDanmakuEffectivelyOn(),
+        isDanmakuAllowed: isDanmakuAllowedNow,
         onToggleDanmaku: toggleDanmaku,
         allowProxyFallback: sources.length <= 1,
         forceProxy: proxyFallbackPass,
@@ -2668,10 +2655,11 @@ export function mount(
 
   onLangChange(() => {
     if (signal.aborted) return;
-    if (danmakuBtn) {
-      const labelSpan = danmakuBtn.querySelector(".back-btn-inner > span");
-      if (labelSpan) labelSpan.textContent = t("player.danmaku");
-    }
+    backBtn.setAttribute("aria-label", t("player.backAria"));
+    const backLabelSpan = backBtn.querySelector(".back-btn-inner > span");
+    if (backLabelSpan) backLabelSpan.textContent = t("player.back");
+    const derived = getDerivedState();
+    syncNowPlayingBadge(Boolean(isPlaying && derived.activeStreamUrl));
     syncDanmakuForCurrentPlayback();
   }, signal);
 
