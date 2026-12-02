@@ -3,6 +3,7 @@ import {
   buildVodProxyUrl,
   getBackupVodProxyUrl,
   isBackupApiActive,
+  isManifestOnlyBackupActive,
 } from "../api";
 import { stripM3u8Ads } from "../m3u8Filter";
 import type { DanmakuTuple } from "../types";
@@ -411,7 +412,7 @@ export function createHlsPlayer(
       },
       onTaintedSource: () => {
         if (destroyed) return;
-        if (isBackupApiActive()) {
+        if (isManifestOnlyBackupActive()) {
           disableUpscale();
           return;
         }
@@ -521,7 +522,11 @@ export function createHlsPlayer(
         useDirectNativeHls = false;
         useProxy = false;
         void startPlayback();
-      } else if (!triedFullProxy && allowProxyFallback && !isBackupApiActive()) {
+      } else if (
+        !triedFullProxy &&
+        allowProxyFallback &&
+        !isManifestOnlyBackupActive()
+      ) {
         triedFullProxy = true;
         pendingSeek = video.currentTime || pendingSeek;
         useProxy = true;
@@ -645,7 +650,7 @@ export function createHlsPlayer(
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
           !useProxy &&
           allowProxyFallback &&
-          !isBackupApiActive()
+          !isManifestOnlyBackupActive()
         ) {
           pendingSeek = video.currentTime || pendingSeek;
           destroyHlsInstance();

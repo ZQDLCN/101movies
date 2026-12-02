@@ -44,13 +44,14 @@ if (typeof window !== "undefined") {
     clearLegacyPersistentCache(window.sessionStorage, "api_search_v6:");
   } catch {}
 }
-const API_LS_MAX_ENTRIES = 45;
+const API_LS_MAX_ENTRIES = 100;
 const API_SS_MAX_ENTRIES = 25;
 
-const TRENDING_TTL_MS = 30 * 60 * 1000;
-const RANKINGS_TTL_MS = 60 * 60 * 1000;
-const DETAILS_TTL_MS = 6 * 60 * 60 * 1000;
-const VOD_RESOLVE_TTL_MS = 60 * 60 * 1000;
+const TRENDING_TTL_MS = 3 * 60 * 60 * 1000;
+const RANKINGS_TTL_MS = 6 * 60 * 60 * 1000;
+const PAST_RANKINGS_TTL_MS = 24 * 60 * 60 * 1000;
+const DETAILS_TTL_MS = 24 * 60 * 60 * 1000;
+const VOD_RESOLVE_TTL_MS = 3 * 60 * 60 * 1000;
 const SEARCH_TTL_MS = 15 * 60 * 1000;
 
 function normalizeOrigin(raw: string): string {
@@ -108,6 +109,11 @@ export function isBackupApiActive(): boolean {
   }
 }
 
+export function isManifestOnlyBackupActive(): boolean {
+  if (!isBackupApiActive()) return false;
+  return /\.vercel\.app$/i.test(getBackupApiOrigin());
+}
+
 export function activateBackupApi(ttlMs = BACKUP_FAILOVER_TTL_MS): boolean {
   const backupOrigin = getBackupApiOrigin();
   if (!backupOrigin || typeof window === "undefined") return false;
@@ -128,11 +134,18 @@ export function activateBackupApi(ttlMs = BACKUP_FAILOVER_TTL_MS): boolean {
   }
 }
 
-export function getBackupVodProxyUrl(targetUrl: string): string | null {
+export function getBackupVodProxyUrl(
+  targetUrl: string,
+  mode: "full" | "manifest" = "manifest"
+): string | null {
   if (isLocalhost()) return null;
   const backupOrigin = getBackupApiOrigin();
   if (!backupOrigin) return null;
-  return `${backupOrigin}/api/vod/proxy?mode=manifest&url=${encodeURIComponent(
+  const effectiveMode =
+    mode === "full" && !/\.vercel\.app$/i.test(backupOrigin)
+      ? "full"
+      : "manifest";
+  return `${backupOrigin}/api/vod/proxy?mode=${effectiveMode}&url=${encodeURIComponent(
     targetUrl
   )}`;
 }
@@ -142,7 +155,7 @@ export function buildVodProxyUrl(
   mode: "full" | "manifest" = "manifest"
 ): string {
   if (isBackupApiActive()) {
-    const backupProxyUrl = getBackupVodProxyUrl(targetUrl);
+    const backupProxyUrl = getBackupVodProxyUrl(targetUrl, mode);
     if (backupProxyUrl) return backupProxyUrl;
   }
   const encoded = encodeURIComponent(targetUrl);
@@ -972,7 +985,9 @@ export const api = {
     const items: MediaItem[] = data.results || [];
     if (items.length > 0) {
       setBoundedCache(rankingsCache, cacheKey, items, 80);
-      writePersistentCache("local", apiPath, items, RANKINGS_TTL_MS);
+      const rankingsTtl =
+        year < new Date().getFullYear() ? PAST_RANKINGS_TTL_MS : RANKINGS_TTL_MS;
+      writePersistentCache("local", apiPath, items, rankingsTtl);
     }
     return items;
   },

@@ -36,6 +36,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     : cachedSearchResults;
   let loading = false;
   let page = 0;
+  let isComposing = false;
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let searchAbort: AbortController | null = null;
@@ -140,6 +141,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       }
       searchAbort?.abort();
       searchAbort = null;
+      isComposing = false;
       cachedSearchQuery = "";
       cachedSearchResults = [];
       query = "";
@@ -277,8 +279,30 @@ export function mount(container: HTMLElement): ViewCleanup {
   }
 
   input.addEventListener(
-    "input",
+    "compositionstart",
     () => {
+      isComposing = true;
+    },
+    { signal }
+  );
+
+  input.addEventListener(
+    "compositionend",
+    () => {
+      isComposing = false;
+      handleQueryChange(input.value);
+    },
+    { signal }
+  );
+
+  input.addEventListener(
+    "input",
+    (e: Event) => {
+      if (isComposing || (e as InputEvent).isComposing) {
+        query = input.value;
+        syncClearButton();
+        return;
+      }
       handleQueryChange(input.value);
     },
     { signal }

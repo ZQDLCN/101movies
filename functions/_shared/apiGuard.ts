@@ -1,14 +1,29 @@
 const LOCAL_DEV_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+const PRIMARY_ORIGIN = "https://101movies.pages.dev";
+const PRIMARY_PREVIEW_ORIGIN_RE =
+  /^https:\/\/[a-z0-9-]+\.101movies\.pages\.dev$/i;
 
 export function isLocalDevHost(url: URL): boolean {
   const host = url.hostname.toLowerCase();
   return host === "localhost" || host === "127.0.0.1";
 }
 
+function isBackupOrPreviewHost(url: URL): boolean {
+  return !isLocalDevHost(url) && url.origin !== PRIMARY_ORIGIN;
+}
+
+function isPrimaryOrigin(candidate: string): boolean {
+  return (
+    candidate === PRIMARY_ORIGIN || PRIMARY_PREVIEW_ORIGIN_RE.test(candidate)
+  );
+}
+
 export function isAllowedOrigin(candidate: string, url: URL): boolean {
   if (!candidate || candidate === "null") return false;
   if (candidate === url.origin) return true;
-  return isLocalDevHost(url) && LOCAL_DEV_ORIGIN_RE.test(candidate);
+  if (isLocalDevHost(url) && LOCAL_DEV_ORIGIN_RE.test(candidate)) return true;
+  if (isBackupOrPreviewHost(url) && isPrimaryOrigin(candidate)) return true;
+  return false;
 }
 
 export function isOgApiPath(pathname: string): boolean {
@@ -101,7 +116,15 @@ export function evaluateSameOriginGuard(
       isLocalDevHost(url) &&
       fetchSite === "same-site" &&
       (hasValidOrigin || hasValidReferer);
-    if (fetchSite !== "same-origin" && !allowLocalSameSite) {
+    const allowBackupCrossOrigin =
+      isBackupOrPreviewHost(url) &&
+      (fetchSite === "cross-site" || fetchSite === "same-site") &&
+      (hasValidOrigin || hasValidReferer);
+    if (
+      fetchSite !== "same-origin" &&
+      !allowLocalSameSite &&
+      !allowBackupCrossOrigin
+    ) {
       return { allowed: false, corsOrigin: url.origin };
     }
     hasValidFetchSite = true;

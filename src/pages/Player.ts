@@ -1,4 +1,8 @@
-import { api, isBackupApiActive, prewarmStreamManifests } from "../api";
+import {
+  api,
+  isManifestOnlyBackupActive,
+  prewarmStreamManifests,
+} from "../api";
 import {
   isDesktopDanmakuSupported,
   readDanmakuPreference,
@@ -1263,7 +1267,7 @@ export function mount(
       }
     }
 
-    if (!proxyFallbackPass && !isBackupApiActive() && sources.length > 1) {
+    if (!proxyFallbackPass && !isManifestOnlyBackupActive() && sources.length > 1) {
       proxyFallbackPass = true;
       triedServerIndices.clear();
       const restartIdx =

@@ -161,6 +161,7 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
   card.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       if ((e.target as HTMLElement | null)?.closest?.(".media-card-remove")) {
         return;
       }
