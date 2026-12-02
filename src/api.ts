@@ -12,7 +12,12 @@ const REMOTE_API_ORIGIN = "https://101movies.pages.dev";
 const BACKUP_UNTIL_KEY = "api_backup_until";
 const BACKUP_ORIGIN_OVERRIDE_KEY = "backup_api_origin";
 const BACKUP_FAILOVER_TTL_MS = 30 * 60 * 1000;
-const PRIMARY_FAILOVER_TIMEOUT_MS = 18_000;
+const MIN_BACKUP_FAILOVER_TTL_MS = 2 * 60 * 1000;
+const TMDB_PRIMARY_TIMEOUT_MS = 8_000;
+const VOD_PRIMARY_TIMEOUT_MS = 12_000;
+const DANMU_PRIMARY_TIMEOUT_MS = 16_000;
+const BACKUP_FETCH_TIMEOUT_MS = 16_000;
+const PRIMARY_RECOVERY_TIMEOUT_MS = 10_000;
 
 declare const __VOD_API_VERSION__: string | undefined;
 const VOD_API_VERSION =
@@ -85,7 +90,7 @@ function isLocalhost(): boolean {
   return host === "localhost" || host === "127.0.0.1";
 }
 
-function getBackupApiOrigin(): string {
+export function getBackupApiOrigin(): string {
   if (typeof window !== "undefined") {
     try {
       const override = window.localStorage?.getItem(BACKUP_ORIGIN_OVERRIDE_KEY);
@@ -96,6 +101,19 @@ function getBackupApiOrigin(): string {
     } catch {}
   }
   return ENV_BACKUP_API_ORIGIN;
+}
+
+function msUntilNextUtcMidnight(now = Date.now()): number {
+  const d = new Date(now);
+  const nextUtcMidnight = Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate() + 1,
+    0,
+    0,
+    0
+  );
+  return Math.max(60_000, nextUtcMidnight - now + 60_000);
 }
 
 export function isBackupApiActive(): boolean {
@@ -118,10 +136,15 @@ export function activateBackupApi(ttlMs = BACKUP_FAILOVER_TTL_MS): boolean {
   const backupOrigin = getBackupApiOrigin();
   if (!backupOrigin || typeof window === "undefined") return false;
   const wasActive = isBackupApiActive();
+  const midnightBound = msUntilNextUtcMidnight();
+  const effectiveTtl =
+    ttlMs < MIN_BACKUP_FAILOVER_TTL_MS
+      ? Math.max(1000, Math.min(ttlMs, midnightBound))
+      : Math.max(MIN_BACKUP_FAILOVER_TTL_MS, Math.min(ttlMs, midnightBound));
   try {
     window.sessionStorage?.setItem(
       BACKUP_UNTIL_KEY,
-      String(Date.now() + ttlMs)
+      String(Date.now() + effectiveTtl)
     );
     if (!wasActive) {
       try {
@@ -131,6 +154,23 @@ export function activateBackupApi(ttlMs = BACKUP_FAILOVER_TTL_MS): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function deactivateBackupApi(): void {
+  if (typeof window === "undefined") return;
+  let changed = false;
+  try {
+    if (window.sessionStorage?.getItem(BACKUP_UNTIL_KEY) !== null) {
+      window.sessionStorage.removeItem(BACKUP_UNTIL_KEY);
+      changed = true;
+    }
+  } catch {}
+  if (changed) {
+    try {
+      window.dispatchEvent(new CustomEvent("api-primary-recovered"));
+      window.dispatchEvent(new CustomEvent("sync-state-updated"));
+    } catch {}
   }
 }
 
@@ -272,17 +312,19 @@ function writePersistentCache<T>(
 
 let localTmdbConfigured: boolean | null = null;
 
-function getPrimaryFailoverTimeoutMs(): number {
+function getDefaultPrimaryTimeoutMs(path: string): number {
   if (typeof window !== "undefined") {
     const override = Number((window as any).__PRIMARY_API_TIMEOUT_MS__);
     if (Number.isFinite(override) && override > 0) {
       return override;
     }
   }
-  return PRIMARY_FAILOVER_TIMEOUT_MS;
+  if (path.startsWith("/api/danmu")) return DANMU_PRIMARY_TIMEOUT_MS;
+  if (path.startsWith("/api/vod/")) return VOD_PRIMARY_TIMEOUT_MS;
+  return TMDB_PRIMARY_TIMEOUT_MS;
 }
 
-function isQuotaOrFailOpenResponse(res: Response): boolean {
+export function isQuotaOrFailOpenResponse(res: Response): boolean {
   if (
     res.status === 429 ||
     res.status === 502 ||
@@ -294,24 +336,73 @@ function isQuotaOrFailOpenResponse(res: Response): boolean {
   }
   const ct = (res.headers.get("content-type") || "").toLowerCase();
   const isJson = ct.includes("json");
-  // Legitimate API Functions return JSON; non-JSON 200/404/5xx indicates fail_open SPA fallback or Cloudflare error HTML
-  if (!isJson && (res.ok || res.status === 404 || res.status >= 500)) {
+  // Legitimate API Functions return JSON; non-JSON indicates fail_open SPA fallback, 405 on POST, or Cloudflare error HTML
+  if (
+    !isJson &&
+    (res.ok || res.status === 404 || res.status === 405 || res.status >= 500)
+  ) {
     return true;
   }
   return false;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  const controller = new AbortController();
+  let abortedByCaller = false;
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    abortedByCaller = true;
+    controller.abort();
+  };
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...(init || {}),
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    if (abortedByCaller || externalSignal?.aborted) {
+      throw err?.name === "AbortError"
+        ? err
+        : new DOMException("Aborted", "AbortError");
+    }
+    if (timedOut) {
+      throw new Error("Request timeout");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 async function fetchJsonFromOrigin<T>(
   fullUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs = BACKUP_FETCH_TIMEOUT_MS
 ): Promise<T> {
-  const res = await fetch(fullUrl, { signal });
+  const res = await fetchWithTimeout(fullUrl, undefined, timeoutMs, signal);
+  if (isQuotaOrFailOpenResponse(res)) {
+    throw new Error(`Backup API unavailable (HTTP ${res.status})`);
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
-  }
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  if (!ct.includes("json")) {
-    throw new Error("Non-JSON API response");
   }
   return (await res.json()) as T;
 }
@@ -359,7 +450,8 @@ async function consumeEarlyFetch(
 
 async function fetchPrimaryWithTimeout(
   path: string,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  timeoutMs = getDefaultPrimaryTimeoutMs(path)
 ): Promise<Response> {
   if (externalSignal?.aborted) {
     throw new DOMException("Aborted", "AbortError");
@@ -378,7 +470,7 @@ async function fetchPrimaryWithTimeout(
   const timeoutId = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, getPrimaryFailoverTimeoutMs());
+  }, timeoutMs);
 
   try {
     const earlyRes = await consumeEarlyFetch(path, controller.signal);
@@ -399,13 +491,28 @@ async function fetchPrimaryWithTimeout(
   }
 }
 
+interface FetchFallbackOptions {
+  allowBackupFailover?: boolean;
+  activateGlobalOnTransientError?: boolean;
+  primaryTimeoutMs?: number;
+}
+
 async function fetchJsonWithLocalFallback<T>(
   path: string,
   isConfiguredPayload: (data: any) => boolean,
   signal?: AbortSignal,
   canUseRemoteFallback = true,
-  allowBackupFailover = true
+  fallbackOpts: boolean | FetchFallbackOptions = true
 ): Promise<T> {
+  const opts: FetchFallbackOptions =
+    typeof fallbackOpts === "boolean"
+      ? { allowBackupFailover: fallbackOpts }
+      : fallbackOpts;
+  const allowBackupFailover = opts.allowBackupFailover !== false;
+  const activateGlobalOnTransientError =
+    opts.activateGlobalOnTransientError !== false;
+  const effectivePrimaryTimeout =
+    opts.primaryTimeoutMs ?? getDefaultPrimaryTimeoutMs(path);
   const backupOrigin = getBackupApiOrigin();
 
   if (isLocalhost() && canUseRemoteFallback && localTmdbConfigured === false) {
@@ -420,13 +527,41 @@ async function fetchJsonWithLocalFallback<T>(
   }
 
   if (!isLocalhost() && backupOrigin && isBackupApiActive()) {
-    return fetchJsonFromOrigin<T>(`${backupOrigin}${path}`, signal);
+    try {
+      return await fetchJsonFromOrigin<T>(
+        `${backupOrigin}${path}`,
+        signal,
+        BACKUP_FETCH_TIMEOUT_MS
+      );
+    } catch (backupErr: any) {
+      if (backupErr?.name === "AbortError" || signal?.aborted) {
+        throw backupErr;
+      }
+      // Backup failed or timed out: probe primary once for recovery
+      try {
+        const probeRes = await fetchPrimaryWithTimeout(
+          path,
+          signal,
+          PRIMARY_RECOVERY_TIMEOUT_MS
+        );
+        if (probeRes.ok && !isQuotaOrFailOpenResponse(probeRes)) {
+          const probeData = (await probeRes.json()) as T;
+          deactivateBackupApi();
+          return probeData;
+        }
+      } catch (probeErr: any) {
+        if (probeErr?.name === "AbortError" || signal?.aborted) {
+          throw probeErr;
+        }
+      }
+      throw backupErr;
+    }
   }
 
   let res: Response;
   try {
     if (!isLocalhost() && backupOrigin) {
-      res = await fetchPrimaryWithTimeout(path, signal);
+      res = await fetchPrimaryWithTimeout(path, signal, effectivePrimaryTimeout);
     } else {
       const earlyRes = !isLocalhost() ? await consumeEarlyFetch(path, signal) : null;
       res = earlyRes || (await fetch(path, { signal }));
@@ -441,9 +576,12 @@ async function fetchJsonWithLocalFallback<T>(
     ) {
       const backupData = await fetchJsonFromOrigin<T>(
         `${backupOrigin}${path}`,
-        signal
+        signal,
+        BACKUP_FETCH_TIMEOUT_MS
       );
-      activateBackupApi();
+      if (activateGlobalOnTransientError) {
+        activateBackupApi();
+      }
       return backupData;
     }
     throw err;
@@ -453,7 +591,8 @@ async function fetchJsonWithLocalFallback<T>(
     if (allowBackupFailover && backupOrigin) {
       const backupData = await fetchJsonFromOrigin<T>(
         `${backupOrigin}${path}`,
-        signal
+        signal,
+        BACKUP_FETCH_TIMEOUT_MS
       );
       activateBackupApi();
       return backupData;
@@ -483,9 +622,19 @@ async function fetchJsonWithLocalFallback<T>(
   try {
     data = await res.json();
   } catch (err) {
-    if (!signal?.aborted && !isLocalhost() && backupOrigin) {
+    if (
+      allowBackupFailover &&
+      !signal?.aborted &&
+      !isLocalhost() &&
+      backupOrigin
+    ) {
+      const backupData = await fetchJsonFromOrigin<T>(
+        `${backupOrigin}${path}`,
+        signal,
+        BACKUP_FETCH_TIMEOUT_MS
+      );
       activateBackupApi();
-      return fetchJsonFromOrigin<T>(`${backupOrigin}${path}`, signal);
+      return backupData;
     }
     throw err;
   }
@@ -1154,7 +1303,11 @@ export const api = {
         (d) => Array.isArray(d?.comments),
         signal,
         true,
-        false
+        {
+          allowBackupFailover: true,
+          activateGlobalOnTransientError: false,
+          primaryTimeoutMs: DANMU_PRIMARY_TIMEOUT_MS,
+        }
       );
       if (data && Array.isArray(data.comments)) {
         if (data.comments.length > 0) {

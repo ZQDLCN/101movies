@@ -1,10 +1,19 @@
 import type { MediaItem, WatchProgress } from "../../src/types";
+import {
+  createRemoteD1Database,
+  getRemoteD1Config,
+  RemoteD1Error,
+  SyncStorageUnavailableError,
+} from "./remoteD1";
 
 export const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
 const UNPAIRED_GROUP_TTL_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const GROUP_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 const MAX_HISTORY_ITEMS = 20;
 const MAX_SAVED_ITEMS = 60;
+
+let lastSyncCleanupAt = 0;
 
 export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -20,6 +29,20 @@ export interface D1DatabaseLike {
 
 export interface SyncEnv {
   DB?: D1DatabaseLike;
+  REMOTE_D1_ACCOUNT_ID?: string;
+  REMOTE_D1_DATABASE_ID?: string;
+  REMOTE_D1_API_TOKEN?: string;
+  allowMemoryFallback?: boolean;
+}
+
+export function getSyncErrorStatus(err: unknown): number {
+  if (
+    err instanceof SyncStorageUnavailableError ||
+    err instanceof RemoteD1Error
+  ) {
+    return err.status;
+  }
+  return 500;
 }
 
 function getReadDb(
@@ -32,6 +55,23 @@ function getReadDb(
     } catch {}
   }
   return env.DB;
+}
+
+function resolveSyncDb(
+  env: SyncEnv,
+  useReplica = false
+): Pick<D1DatabaseLike, "prepare"> | null {
+  if (env?.DB) {
+    return useReplica ? getReadDb(env) : env.DB;
+  }
+  const remoteCfg = getRemoteD1Config(env as Record<string, unknown>);
+  if (remoteCfg) {
+    return createRemoteD1Database(remoteCfg);
+  }
+  if (env?.allowMemoryFallback === true) {
+    return null;
+  }
+  throw new SyncStorageUnavailableError("Sync storage is not configured");
 }
 
 interface SyncGroupRow {
@@ -281,7 +321,7 @@ async function dbGetGroup(
   groupId: string,
   useReplica = false
 ): Promise<SyncGroupRow | null> {
-  const db = useReplica ? getReadDb(env) : env?.DB;
+  const db = resolveSyncDb(env, useReplica);
   if (!db) {
     return getMemoryStore().groups.get(groupId) || null;
   }
@@ -294,56 +334,59 @@ async function dbGetGroup(
 }
 
 async function dbUpsertGroup(env: SyncEnv, row: SyncGroupRow): Promise<void> {
-  if (!env?.DB) {
+  const db = resolveSyncDb(env);
+  if (!db) {
     getMemoryStore().groups.set(row.group_id, row);
     return;
   }
-  await env.DB.prepare(
-    `INSERT INTO sync_groups (group_id, history_json, saved_json, paired, updated_at)
+  await db
+    .prepare(
+      `INSERT INTO sync_groups (group_id, history_json, saved_json, paired, updated_at)
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(group_id) DO UPDATE SET
        history_json = excluded.history_json,
        saved_json = excluded.saved_json,
        paired = excluded.paired,
        updated_at = excluded.updated_at`
-  )
+    )
     .bind(row.group_id, row.history_json, row.saved_json, row.paired, row.updated_at)
     .run();
 }
 
 async function dbDeleteExpiredCodes(env: SyncEnv, now: number): Promise<void> {
-  if (!env?.DB) {
+  const db = resolveSyncDb(env);
+  if (!db) {
     const store = getMemoryStore();
     for (const [k, v] of store.codes.entries()) {
       if (v.expires_at <= now) store.codes.delete(k);
     }
     return;
   }
-  await env.DB.prepare("DELETE FROM sync_codes WHERE expires_at <= ?").bind(now).run();
+  await db.prepare("DELETE FROM sync_codes WHERE expires_at <= ?").bind(now).run();
 }
 
 async function dbDeleteStaleUnpairedGroups(env: SyncEnv, cutoff: number): Promise<void> {
-  if (!env?.DB) {
+  const db = resolveSyncDb(env);
+  if (!db) {
     const store = getMemoryStore();
     for (const [k, v] of store.groups.entries()) {
       if (v.paired === 0 && v.updated_at <= cutoff) store.groups.delete(k);
     }
     return;
   }
-  await env.DB.prepare(
-    "DELETE FROM sync_groups WHERE paired = 0 AND updated_at <= ?"
-  )
+  await db
+    .prepare("DELETE FROM sync_groups WHERE paired = 0 AND updated_at <= ?")
     .bind(cutoff)
     .run();
 }
 
 async function dbGetCode(env: SyncEnv, code: string): Promise<SyncCodeRow | null> {
-  if (!env?.DB) {
+  const db = resolveSyncDb(env);
+  if (!db) {
     return getMemoryStore().codes.get(code) || null;
   }
-  return env.DB.prepare(
-    "SELECT code, group_id, expires_at FROM sync_codes WHERE code = ?"
-  )
+  return db
+    .prepare("SELECT code, group_id, expires_at FROM sync_codes WHERE code = ?")
     .bind(code)
     .first<SyncCodeRow>();
 }
@@ -353,7 +396,8 @@ async function dbGetActiveCodeForGroup(
   groupId: string,
   now: number
 ): Promise<SyncCodeRow | null> {
-  if (!env?.DB) {
+  const db = resolveSyncDb(env);
+  if (!db) {
     let best: SyncCodeRow | null = null;
     for (const row of getMemoryStore().codes.values()) {
       if (row.group_id === groupId && row.expires_at > now) {
@@ -364,19 +408,21 @@ async function dbGetActiveCodeForGroup(
     }
     return best;
   }
-  return env.DB.prepare(
-    "SELECT code, group_id, expires_at FROM sync_codes WHERE group_id = ? AND expires_at > ? ORDER BY expires_at DESC LIMIT 1"
-  )
+  return db
+    .prepare(
+      "SELECT code, group_id, expires_at FROM sync_codes WHERE group_id = ? AND expires_at > ? ORDER BY expires_at DESC LIMIT 1"
+    )
     .bind(groupId, now)
     .first<SyncCodeRow>();
 }
 
 async function dbDeleteCode(env: SyncEnv, code: string): Promise<void> {
-  if (!env?.DB) {
+  const db = resolveSyncDb(env);
+  if (!db) {
     getMemoryStore().codes.delete(code);
     return;
   }
-  await env.DB.prepare("DELETE FROM sync_codes WHERE code = ?").bind(code).run();
+  await db.prepare("DELETE FROM sync_codes WHERE code = ?").bind(code).run();
 }
 
 async function dbInsertUniqueCode(
@@ -385,9 +431,10 @@ async function dbInsertUniqueCode(
   expiresAt: number,
   now: number
 ): Promise<string> {
+  const db = resolveSyncDb(env);
   for (let attempt = 0; attempt < 15; attempt++) {
     const code = generateFourDigitCode();
-    if (!env?.DB) {
+    if (!db) {
       const store = getMemoryStore();
       const existing = store.codes.get(code);
       if (!existing || existing.expires_at <= now) {
@@ -398,21 +445,25 @@ async function dbInsertUniqueCode(
     }
 
     try {
-      const inserted = await env.DB.prepare(
-        `INSERT INTO sync_codes (code, group_id, expires_at)
+      const inserted = await db
+        .prepare(
+          `INSERT INTO sync_codes (code, group_id, expires_at)
          VALUES (?, ?, ?)
          ON CONFLICT(code) DO UPDATE SET
            group_id = excluded.group_id,
            expires_at = excluded.expires_at
          WHERE sync_codes.expires_at <= ?
          RETURNING code`
-      )
+        )
         .bind(code, groupId, expiresAt, now)
         .first<{ code: string }>();
       if (inserted?.code === code) {
         return code;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof RemoteD1Error && (err.status === 429 || err.status === 503)) {
+        throw err;
+      }
       // Retry if another concurrent request holds an active 4-digit code
     }
   }
@@ -445,16 +496,22 @@ export async function handleCreateSyncCode(
     typeof body.groupId === "string" ? body.groupId.trim() : "";
   const requestedGroupId = GROUP_ID_RE.test(rawGroupId) ? rawGroupId : "";
 
-  const cleanupPromise = Promise.allSettled([
-    dbDeleteExpiredCodes(env, now),
-    dbDeleteStaleUnpairedGroups(env, now - UNPAIRED_GROUP_TTL_MS),
-  ]);
-  if (waitUntil) {
-    try {
-      waitUntil(cleanupPromise);
-    } catch {}
-  } else {
-    await cleanupPromise;
+  // Fail fast if sync storage is unavailable before building cleanup work
+  resolveSyncDb(env);
+
+  if (now - lastSyncCleanupAt >= CLEANUP_INTERVAL_MS) {
+    lastSyncCleanupAt = now;
+    const cleanupPromise = Promise.allSettled([
+      dbDeleteExpiredCodes(env, now),
+      dbDeleteStaleUnpairedGroups(env, now - UNPAIRED_GROUP_TTL_MS),
+    ]);
+    if (waitUntil) {
+      try {
+        waitUntil(cleanupPromise);
+      } catch {}
+    } else {
+      await cleanupPromise;
+    }
   }
 
   const prevRow: SyncGroupRow | null = requestedGroupId
@@ -653,17 +710,18 @@ export async function handleUpdateSyncState(
   };
 
   const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
-  if (!groupId) {
-    return { status: 400, body: { ok: false, error: "Missing groupId" } };
+  if (!groupId || !GROUP_ID_RE.test(groupId)) {
+    return { status: 400, body: { ok: false, error: "Invalid or missing groupId" } };
   }
 
   const row = await dbGetGroup(env, groupId);
-  if (!row) {
-    return { status: 404, body: { ok: false, error: "Sync group not found" } };
-  }
 
-  let nextHistory = parseStoredList(row.history_json, MAX_HISTORY_ITEMS);
-  let nextSaved = parseStoredList(row.saved_json, MAX_SAVED_ITEMS);
+  let nextHistory = row
+    ? parseStoredList(row.history_json, MAX_HISTORY_ITEMS)
+    : [];
+  let nextSaved = row
+    ? parseStoredList(row.saved_json, MAX_SAVED_ITEMS)
+    : [];
 
   if (body.history !== undefined) {
     const incoming = sanitizeMediaList(body.history, MAX_HISTORY_ITEMS);
@@ -678,15 +736,15 @@ export async function handleUpdateSyncState(
     nextSaved =
       body.savedMode === "replace"
         ? incoming
-        : mergeSavedItems(nextSaved, incoming);
+        : mergeSavedItems(incoming, nextSaved);
   }
 
   const now = Date.now();
   const updatedRow: SyncGroupRow = {
-    group_id: row.group_id,
+    group_id: row ? row.group_id : groupId,
     history_json: JSON.stringify(nextHistory),
     saved_json: JSON.stringify(nextSaved),
-    paired: row.paired,
+    paired: row ? row.paired : 1,
     updated_at: now,
   };
 

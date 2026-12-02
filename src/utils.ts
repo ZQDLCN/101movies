@@ -120,7 +120,7 @@ export function toggleWatchLater(item: MediaItem): boolean {
     }
   } catch {}
 
-  void pushSyncState({ saved: updated, savedMode: "replace" });
+  void pushSyncState({ saved: updated, savedMode: exists ? "replace" : "merge" });
 
   return !exists;
 }

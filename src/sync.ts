@@ -1,4 +1,10 @@
-import { activateBackupApi, isBackupApiActive } from "./api";
+import {
+  activateBackupApi,
+  deactivateBackupApi,
+  getBackupApiOrigin,
+  isBackupApiActive,
+  isQuotaOrFailOpenResponse,
+} from "./api";
 import { isZh, t } from "./i18n";
 import type { MediaItem } from "./types";
 
@@ -10,7 +16,8 @@ const PENDING_GROUP_ID_KEY = "sync_pending_group_id";
 const ACTIVE_SYNC_CODE_KEY = "sync_active_code";
 const SYNC_PAUSED_UNTIL_KEY = "sync_paused_until";
 const SYNC_PENDING_PUSH_KEY = "sync_pending_push";
-const SYNC_PAUSED_TTL_MS = 30 * 60 * 1000;
+const SYNC_PAUSED_TTL_MS = 5 * 60 * 1000;
+const SYNC_FETCH_TIMEOUT_MS = 8_000;
 export const REUSABLE_SYNC_CODE_MIN_TTL_MS = 15_000;
 
 const PULL_THROTTLE_MS = 15_000;
@@ -84,7 +91,6 @@ export function isDeviceSynced(): boolean {
 }
 
 export function isSyncPaused(): boolean {
-  if (isBackupApiActive()) return true;
   if (typeof window === "undefined") return false;
   try {
     const raw = sessionStorage.getItem(SYNC_PAUSED_UNTIL_KEY);
@@ -113,11 +119,9 @@ function markSyncPaused(): void {
       0
     ) + 5000;
   const until = Math.min(Date.now() + SYNC_PAUSED_TTL_MS, nextResetMs);
-  const ttlMs = Math.max(1000, until - Date.now());
   try {
     sessionStorage.setItem(SYNC_PAUSED_UNTIL_KEY, String(until));
   } catch {}
-  activateBackupApi(ttlMs);
   notifySyncUpdated();
 }
 
@@ -337,21 +341,168 @@ export function formatDailyResetLocalTime(
   return `${h12}${minPart} ${isPm ? "PM" : "AM"}`;
 }
 
-function isSyncQuotaLimitedResponse(res: Response): boolean {
-  if (
+function isLocalSyncHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1";
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function isSyncFailoverStatus(res: Response): boolean {
+  return (
     res.status === 429 ||
+    res.status === 502 ||
     res.status === 503 ||
     res.status === 504 ||
-    (res.status >= 520 && res.status <= 530)
-  ) {
-    return true;
+    isQuotaOrFailOpenResponse(res)
+  );
+}
+
+async function fetchSyncOnce(
+  url: string,
+  init: RequestInit,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
   }
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  const isJson = ct.includes("json");
-  if (!isJson && (res.ok || res.status === 404 || res.status === 405 || res.status >= 500)) {
-    return true;
+  if (init.keepalive) {
+    return fetch(url, init);
   }
-  return false;
+  const ac = new AbortController();
+  let callerAborted = false;
+  let timedOut = false;
+  const onAbort = () => {
+    callerAborted = true;
+    ac.abort();
+  };
+  externalSignal?.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ac.abort();
+  }, SYNC_FETCH_TIMEOUT_MS);
+
+  try {
+    return await fetch(url, { ...init, signal: ac.signal });
+  } catch (err: any) {
+    if (callerAborted || externalSignal?.aborted) {
+      throw err?.name === "AbortError"
+        ? err
+        : new DOMException("Aborted", "AbortError");
+    }
+    if (timedOut) {
+      throw new Error("Sync API timeout");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onAbort);
+  }
+}
+
+interface SyncFetchResult {
+  res: Response | null;
+  quotaOrUnavailable: boolean;
+  offline: boolean;
+}
+
+async function syncFetch(
+  path: string,
+  init: RequestInit,
+  externalSignal?: AbortSignal
+): Promise<SyncFetchResult> {
+  const backupOrigin = !isLocalSyncHost() ? getBackupApiOrigin() : "";
+
+  if (!backupOrigin) {
+    try {
+      const res = await fetchSyncOnce(path, init, externalSignal);
+      return {
+        res,
+        quotaOrUnavailable: isSyncFailoverStatus(res),
+        offline: false,
+      };
+    } catch (err: any) {
+      if (err?.name === "AbortError" || externalSignal?.aborted) {
+        throw err;
+      }
+      const offline = isBrowserOffline();
+      return { res: null, quotaOrUnavailable: !offline, offline };
+    }
+  }
+
+  if (isBackupApiActive()) {
+    let backupRes: Response | null = null;
+    try {
+      backupRes = await fetchSyncOnce(
+        `${backupOrigin}${path}`,
+        init,
+        externalSignal
+      );
+      if (!isSyncFailoverStatus(backupRes)) {
+        return { res: backupRes, quotaOrUnavailable: false, offline: false };
+      }
+    } catch (err: any) {
+      if (err?.name === "AbortError" || externalSignal?.aborted) {
+        throw err;
+      }
+    }
+
+    // Backup failed or unavailable: probe primary once for recovery
+    try {
+      const primaryRes = await fetchSyncOnce(path, init, externalSignal);
+      if (!isSyncFailoverStatus(primaryRes)) {
+        deactivateBackupApi();
+        clearSyncPaused();
+        return { res: primaryRes, quotaOrUnavailable: false, offline: false };
+      }
+      return { res: primaryRes, quotaOrUnavailable: true, offline: false };
+    } catch (err: any) {
+      if (err?.name === "AbortError" || externalSignal?.aborted) {
+        throw err;
+      }
+      const offline = isBrowserOffline();
+      return { res: backupRes, quotaOrUnavailable: !offline, offline };
+    }
+  }
+
+  let primaryRes: Response | null = null;
+  try {
+    primaryRes = await fetchSyncOnce(path, init, externalSignal);
+    if (!isSyncFailoverStatus(primaryRes)) {
+      return { res: primaryRes, quotaOrUnavailable: false, offline: false };
+    }
+  } catch (err: any) {
+    if (err?.name === "AbortError" || externalSignal?.aborted) {
+      throw err;
+    }
+    if (isBrowserOffline()) {
+      return { res: null, quotaOrUnavailable: false, offline: true };
+    }
+  }
+
+  // Primary failed or returned quota/fail-open: fail over to backup origin
+  try {
+    const backupRes = await fetchSyncOnce(
+      `${backupOrigin}${path}`,
+      init,
+      externalSignal
+    );
+    if (!isSyncFailoverStatus(backupRes)) {
+      activateBackupApi();
+      clearSyncPaused();
+      return { res: backupRes, quotaOrUnavailable: false, offline: false };
+    }
+    return { res: backupRes, quotaOrUnavailable: true, offline: false };
+  } catch (err: any) {
+    if (err?.name === "AbortError" || externalSignal?.aborted) {
+      throw err;
+    }
+    const offline = isBrowserOffline();
+    return { res: primaryRes, quotaOrUnavailable: !offline, offline };
+  }
 }
 
 function getDailySyncLimitMessage(): string {
@@ -360,9 +511,9 @@ function getDailySyncLimitMessage(): string {
 
 export async function requestSyncCode(
   signal?: AbortSignal,
-  opts?: { forceFresh?: boolean }
+  opts?: { forceFresh?: boolean; bypassLocalCache?: boolean }
 ): Promise<SyncCodeResponse> {
-  if (!opts?.forceFresh) {
+  if (!opts?.forceFresh && !opts?.bypassLocalCache) {
     const cached = getCachedActiveSyncCode(REUSABLE_SYNC_CODE_MIN_TTL_MS);
     if (cached) {
       return cached;
@@ -373,17 +524,28 @@ export async function requestSyncCode(
   const history = readJsonArray(WATCH_HISTORY_KEY);
   const saved = readJsonArray(WATCH_LATER_KEY);
 
-  const res = await fetch("/api/sync/code", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      groupId: existingGroupId,
-      history,
-      saved,
-    }),
-    signal,
-  });
-  if (isSyncQuotaLimitedResponse(res)) {
+  const { res, quotaOrUnavailable, offline } = await syncFetch(
+    "/api/sync/code",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        groupId: existingGroupId,
+        history,
+        saved,
+      }),
+    },
+    signal
+  );
+
+  if (offline || !res) {
+    if (quotaOrUnavailable && !offline) {
+      markSyncPaused();
+      throw new Error(getDailySyncLimitMessage());
+    }
+    throw new Error(t("sync.errFetch"));
+  }
+  if (quotaOrUnavailable) {
     markSyncPaused();
     throw new Error(getDailySyncLimitMessage());
   }
@@ -423,11 +585,12 @@ export async function checkPendingGroupPaired(
 ): Promise<boolean> {
   if (!pendingGroupId || isDeviceSynced()) return isDeviceSynced();
   try {
-    const res = await fetch(
+    const { res, quotaOrUnavailable } = await syncFetch(
       `/api/sync/state?groupId=${encodeURIComponent(pendingGroupId)}`,
-      { cache: "no-store", signal }
+      { cache: "no-store" },
+      signal
     );
-    if (!res.ok) return false;
+    if (quotaOrUnavailable || !res || !res.ok) return false;
     const data = (await res.json()) as {
       ok?: boolean;
       paired?: boolean;
@@ -463,15 +626,21 @@ export async function pairWithSyncCode(
     const history = readJsonArray(WATCH_HISTORY_KEY);
     const saved = readJsonArray(WATCH_LATER_KEY);
 
-    const res = await fetch("/api/sync/pair", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, history, saved }),
-      signal,
-    });
-    if (isSyncQuotaLimitedResponse(res)) {
+    const { res, quotaOrUnavailable, offline } = await syncFetch(
+      "/api/sync/pair",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, history, saved }),
+      },
+      signal
+    );
+    if (quotaOrUnavailable && !offline) {
       markSyncPaused();
       return { ok: false, error: getDailySyncLimitMessage() };
+    }
+    if (offline || !res) {
+      return { ok: false, error: t("sync.errNetworkPair") };
     }
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
@@ -506,7 +675,8 @@ export async function pairWithSyncCode(
 }
 
 export async function pullSyncState(force = false): Promise<boolean> {
-  if (isSyncPaused()) return false;
+  attachSyncLifecycleListeners();
+  if (isSyncPaused() || isBrowserOffline()) return false;
   const groupId = getSyncGroupId();
   if (!groupId || progressDirty) return false;
 
@@ -532,16 +702,16 @@ export async function pullSyncState(force = false): Promise<boolean> {
     try {
       const since = getLocalUpdatedAt();
       const qs = since > 0 ? `&since=${since}` : "";
-      const res = await fetch(
+      const { res, quotaOrUnavailable, offline } = await syncFetch(
         `/api/sync/state?groupId=${encodeURIComponent(groupId)}${qs}`,
         { cache: "no-store" }
       );
       lastPullAt = Date.now();
-      if (isSyncQuotaLimitedResponse(res)) {
+      if (quotaOrUnavailable && !offline) {
         markSyncPaused();
         return false;
       }
-      if (!res.ok) return false;
+      if (offline || !res || !res.ok) return false;
 
       const data = (await res.json()) as {
         ok?: boolean;
@@ -579,10 +749,11 @@ export interface PushSyncOptions {
 }
 
 export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
+  attachSyncLifecycleListeners();
   const groupId = getSyncGroupId();
   if (!groupId) return false;
 
-  if (isSyncPaused()) {
+  if (isSyncPaused() || isBrowserOffline()) {
     setPendingSyncPush(true);
     return false;
   }
@@ -600,30 +771,34 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
       : hadPendingOffline
       ? readJsonArray(WATCH_LATER_KEY)
       : undefined;
-  const effectiveHistoryMode =
-    opts.historyMode || (hadPendingOffline ? "merge" : undefined);
-  const effectiveSavedMode =
-    opts.savedMode || (hadPendingOffline ? "merge" : undefined);
+  // When recovering offline edits, force merge mode so concurrent updates from other devices are never wiped
+  const effectiveHistoryMode = hadPendingOffline
+    ? "merge"
+    : opts.historyMode;
+  const effectiveSavedMode = hadPendingOffline ? "merge" : opts.savedMode;
 
   try {
-    const res = await fetch("/api/sync/state", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      keepalive: Boolean(opts.keepalive),
-      body: JSON.stringify({
-        groupId,
-        history: effectiveHistory,
-        saved: effectiveSaved,
-        historyMode: effectiveHistoryMode,
-        savedMode: effectiveSavedMode,
-      }),
-    });
-    if (isSyncQuotaLimitedResponse(res)) {
+    const { res, quotaOrUnavailable, offline } = await syncFetch(
+      "/api/sync/state",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: Boolean(opts.keepalive),
+        body: JSON.stringify({
+          groupId,
+          history: effectiveHistory,
+          saved: effectiveSaved,
+          historyMode: effectiveHistoryMode,
+          savedMode: effectiveSavedMode,
+        }),
+      }
+    );
+    if (quotaOrUnavailable && !offline) {
       setPendingSyncPush(true);
       markSyncPaused();
       return false;
     }
-    if (!res.ok) {
+    if (offline || !res || !res.ok) {
       setPendingSyncPush(true);
       return false;
     }
@@ -648,9 +823,11 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
     setLocalUpdatedAt(data.updatedAt);
     lastPullAt = Date.now();
     clearSyncPaused();
-    if (hadPendingOffline) {
+    if (hadPendingOffline || opts.keepalive) {
       setPendingSyncPush(false);
-      notifySyncUpdated();
+      if (hadPendingOffline) {
+        notifySyncUpdated();
+      }
     }
     return true;
   } catch {
@@ -659,17 +836,24 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
   }
 }
 
-function attachPagehideFlush(): void {
+function attachSyncLifecycleListeners(): void {
   if (lifecycleListenersAttached || typeof window === "undefined") return;
   lifecycleListenersAttached = true;
   window.addEventListener("pagehide", () => {
     flushHistoryProgressSync(true);
   });
+  const handleRecoverySignal = () => {
+    lastPullAt = 0;
+    clearSyncPaused();
+    void pullSyncState(true);
+  };
+  window.addEventListener("online", handleRecoverySignal);
+  window.addEventListener("api-primary-recovered", handleRecoverySignal);
 }
 
 export function queueHistoryProgressSync(immediate = false): void {
   if (!isDeviceSynced()) return;
-  attachPagehideFlush();
+  attachSyncLifecycleListeners();
   progressDirty = true;
 
   const now = Date.now();
@@ -702,6 +886,10 @@ export function flushHistoryProgressSync(keepalive = false): void {
   }
   progressDirty = false;
   lastProgressPushAt = Date.now();
+  if (keepalive) {
+    // Persist pending marker synchronously before pagehide keepalive flight; cleared on success
+    setPendingSyncPush(true);
+  }
   const history = readJsonArray(WATCH_HISTORY_KEY);
   void pushSyncState({
     history,

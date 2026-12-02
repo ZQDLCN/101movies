@@ -423,6 +423,18 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     { signal }
   );
 
+  window.addEventListener(
+    "online",
+    () => {
+      if (signal.aborted) return;
+      if (codeError && !loadingCode) {
+        void fetchFreshCode(true);
+      }
+      updateStatusBanner();
+    },
+    { signal }
+  );
+
   const countdownTimer = window.setInterval(() => {
     if (signal.aborted || loadingCode || codeError || !expiresAt) return;
     if (Date.now() >= expiresAt) {
@@ -464,6 +476,19 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     renderMode();
     if (!synced && pendingGroupId) {
       void checkPendingGroupPaired(pendingGroupId, signal);
+    } else if (synced) {
+      // Silently verify the paired device's reusable code is still active on the server
+      void requestSyncCode(signal, { bypassLocalCache: true })
+        .then((fresh) => {
+          if (signal.aborted) return;
+          if (fresh.code !== code || fresh.expiresAt !== expiresAt) {
+            code = fresh.code;
+            pendingGroupId = fresh.groupId;
+            expiresAt = fresh.expiresAt;
+            updateCountdownAndCode();
+          }
+        })
+        .catch(() => {});
     }
   } else {
     renderMode();

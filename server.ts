@@ -503,9 +503,11 @@ async function fetchAndScoreTmdbCandidates(
   });
 
   // Device Sync Routes (uses in-memory fallback when Cloudflare D1 is absent)
+  const localSyncEnv = { ...process.env, allowMemoryFallback: true };
+
   app.post("/api/sync/code", async (req, res) => {
     try {
-      const result = await handleCreateSyncCode({}, req.body);
+      const result = await handleCreateSyncCode(localSyncEnv, req.body);
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
@@ -517,7 +519,7 @@ async function fetchAndScoreTmdbCandidates(
 
   app.post("/api/sync/pair", async (req, res) => {
     try {
-      const result = await handlePairSyncCode({}, req.body);
+      const result = await handlePairSyncCode(localSyncEnv, req.body);
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
@@ -531,7 +533,7 @@ async function fetchAndScoreTmdbCandidates(
     try {
       const groupId = String(req.query.groupId || "");
       const since = req.query.since ? String(req.query.since) : undefined;
-      const result = await handleGetSyncState({}, groupId, since);
+      const result = await handleGetSyncState(localSyncEnv, groupId, since);
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
@@ -543,7 +545,7 @@ async function fetchAndScoreTmdbCandidates(
 
   app.post("/api/sync/state", async (req, res) => {
     try {
-      const result = await handleUpdateSyncState({}, req.body);
+      const result = await handleUpdateSyncState(localSyncEnv, req.body);
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {

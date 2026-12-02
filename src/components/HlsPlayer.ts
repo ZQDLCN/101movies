@@ -1,5 +1,6 @@
 import type HlsType from "hls.js";
 import {
+  activateBackupApi,
   buildVodProxyUrl,
   getBackupVodProxyUrl,
   isBackupApiActive,
@@ -279,12 +280,21 @@ export function createHlsPlayer(
   const useHttpManifestProxy =
     !useProxy && allowProxyFallback && isHttpOnHttps && !isMp4;
   let useBackupManifest = false;
+  let useBackupProxy = false;
   let useDirectNativeHls = false;
   let triedFullProxy = useProxy;
   let triedBackupManifest = false;
+  let triedBackupProxy = false;
   let triedDirectNative = false;
 
   const getEffectiveSrc = () => {
+    if (useBackupProxy) {
+      const backupUrl = getBackupVodProxyUrl(
+        normalizedSrc,
+        useProxy ? "full" : "manifest"
+      );
+      if (backupUrl) return backupUrl;
+    }
     if (useProxy) {
       return buildVodProxyUrl(normalizedSrc, "full");
     }
@@ -656,6 +666,9 @@ export function createHlsPlayer(
         "loadedmetadata",
         () => {
           if (destroyed || gen !== playbackGen) return;
+          if (useBackupManifest && !isBackupApiActive()) {
+            activateBackupApi();
+          }
           applyInitialSeekAndPlay();
           handleVideoDims();
         },
@@ -722,6 +735,9 @@ export function createHlsPlayer(
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         if (destroyed || gen !== playbackGen) return;
+        if (useBackupProxy && !isBackupApiActive()) {
+          activateBackupApi();
+        }
         applyInitialSeekAndPlay();
         if (Array.isArray(data.levels) && data.levels.length > 0) {
           const maxW = Math.max(...data.levels.map((l) => l.width || 0));
@@ -742,6 +758,19 @@ export function createHlsPlayer(
           destroyHlsInstance();
           useProxy = true;
           triedFullProxy = true;
+          void startPlayback();
+        } else if (
+          data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          (useProxy || useHttpManifestProxy || effectiveSrc.includes("/api/vod/proxy")) &&
+          !useBackupProxy &&
+          !triedBackupProxy &&
+          !isBackupApiActive() &&
+          getBackupVodProxyUrl(normalizedSrc, useProxy ? "full" : "manifest")
+        ) {
+          pendingSeek = video.currentTime || pendingSeek;
+          destroyHlsInstance();
+          triedBackupProxy = true;
+          useBackupProxy = true;
           void startPlayback();
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           mediaErrorRetries++;
@@ -782,6 +811,9 @@ export function createHlsPlayer(
         "loadedmetadata",
         () => {
           if (destroyed || gen !== playbackGen) return;
+          if (useBackupManifest && !isBackupApiActive()) {
+            activateBackupApi();
+          }
           applyInitialSeekAndPlay();
           handleVideoDims();
         },
