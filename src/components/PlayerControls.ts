@@ -11,6 +11,9 @@ export interface PlayerControlsOptions {
   isDanmakuAllowed: () => boolean;
   isDanmakuActive: () => boolean;
   onToggleDanmaku?: () => boolean | void;
+  isPipSupported?: () => boolean;
+  isPipActive?: () => boolean;
+  onTogglePip?: () => void;
   isFullscreen: () => boolean;
   onToggleFullscreen: () => void;
   onVisibilityChange?: (visible: boolean) => void;
@@ -220,13 +223,19 @@ export function createPlayerControls(
     upscaleBtn.innerHTML = icons.aiUpscale("", 20);
   }
 
+  const pipBtn = document.createElement("button");
+  pipBtn.type = "button";
+  pipBtn.className = "pctrl-btn pctrl-pip-btn";
+  pipBtn.innerHTML = icons.pip("", 20);
+  pipBtn.hidden = true;
+
   const fsBtn = document.createElement("button");
   fsBtn.type = "button";
   fsBtn.className = "pctrl-btn pctrl-fs-btn";
 
   rightGroup.append(danmakuBtn, speedWrap);
   if (upscaleBtn) rightGroup.appendChild(upscaleBtn);
-  rightGroup.appendChild(fsBtn);
+  rightGroup.append(pipBtn, fsBtn);
 
   row.append(leftGroup, rightGroup);
   bar.append(progress, row);
@@ -420,6 +429,17 @@ export function createPlayerControls(
       upscaleBtn.setAttribute("aria-label", t("player.upscaleAria"));
       upscaleBtn.title = t("player.upscaleAria");
     }
+
+    const pipAllowed = Boolean(options.isPipSupported?.());
+    const pipActive = pipAllowed && Boolean(options.isPipActive?.());
+    pipBtn.hidden = !pipAllowed;
+    pipBtn.classList.toggle("is-active", pipActive);
+    pipBtn.setAttribute("aria-pressed", String(pipActive));
+    const pipLabel = pipActive
+      ? t("player.exitPipAria")
+      : t("player.enterPipAria");
+    pipBtn.setAttribute("aria-label", pipLabel);
+    pipBtn.title = pipLabel;
   };
 
   const syncPlaybackStatusVisual = () => {
@@ -623,6 +643,19 @@ export function createPlayerControls(
       { signal }
     );
   }
+
+  pipBtn.addEventListener(
+    "click",
+    (e) => {
+      e.stopPropagation();
+      closeMenu();
+      options.onTogglePip?.();
+      syncRightControls();
+      pipBtn.blur();
+      showControls(true);
+    },
+    { signal }
+  );
 
   fsBtn.addEventListener(
     "click",

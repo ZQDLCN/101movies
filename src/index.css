@@ -2407,6 +2407,7 @@ svg {
 .pctrl-center-play[hidden],
 .pctrl-menu[hidden],
 .pctrl-danmaku-btn[hidden],
+.pctrl-pip-btn[hidden],
 .pctrl-progress-tooltip[hidden] {
   display: none;
 }

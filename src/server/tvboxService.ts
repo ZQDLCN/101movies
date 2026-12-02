@@ -1870,6 +1870,8 @@ export function resolveTvCandidateMatch(params: {
 
   const resolvedArcKey = parsed.subtitle
     ? normalizeTitleForComparison(parsed.subtitle)
+    : hasExplicitTitleSeason || parsed.isFinalSeason
+    ? ""
     : normRest;
   const resolvedFinalSeason = Boolean(
     parsed.isFinalSeason || aliasSeason?.isFinalSeason
@@ -1985,6 +1987,8 @@ export function resolveTvCandidateMatch(params: {
     if (!fallthroughFromPath1) {
       const arcKey = parsed.subtitle
         ? normalizeTitleForComparison(parsed.subtitle)
+        : hasExplicitTitleSeason || parsed.isFinalSeason
+        ? ""
         : normRest;
 
       return {
@@ -4492,6 +4496,22 @@ export async function resolveStreamsForMedia(params: {
           : src.episodes?.length || 0;
       const diffEps = sumEps(b) - sumEps(a);
       if (Math.abs(diffEps) >= 4) return diffEps;
+      const aLast =
+        a.seasons && a.seasons.length > 0
+          ? a.seasons[a.seasons.length - 1]
+          : null;
+      const bLast =
+        b.seasons && b.seasons.length > 0
+          ? b.seasons[b.seasons.length - 1]
+          : null;
+      if (
+        aLast &&
+        bLast &&
+        aLast.seasonNumber === bLast.seasonNumber &&
+        aLast.episodes.length !== bLast.episodes.length
+      ) {
+        return bLast.episodes.length - aLast.episodes.length;
+      }
     }
 
     return a.latencyMs - b.latencyMs;

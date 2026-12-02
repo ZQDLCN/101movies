@@ -242,6 +242,11 @@ export function createHlsPlayer(
   video.controls = false;
   video.autoplay = true;
   video.playsInline = true;
+  video.setAttribute("playsinline", "");
+  video.setAttribute("webkit-playsinline", "");
+  if ("disablePictureInPicture" in video) {
+    (video as any).disablePictureInPicture = false;
+  }
   video.className = "player-video";
   container.replaceChildren(video);
 
@@ -378,6 +383,84 @@ export function createHlsPlayer(
     }
   };
 
+  const isWebkitPipSupported = (): boolean => {
+    const v = video as any;
+    return (
+      typeof v.webkitSetPresentationMode === "function" &&
+      typeof v.webkitSupportsPresentationMode === "function" &&
+      Boolean(v.webkitSupportsPresentationMode("picture-in-picture"))
+    );
+  };
+
+  const isStandardPipSupported = (): boolean =>
+    Boolean(
+      typeof document !== "undefined" &&
+        document.pictureInPictureEnabled &&
+        !(video as any).disablePictureInPicture &&
+        typeof video.requestPictureInPicture === "function"
+    );
+
+  const isPipSupported = (): boolean =>
+    isWebkitPipSupported() || isStandardPipSupported();
+
+  const isPipActive = (): boolean =>
+    document.pictureInPictureElement === video ||
+    (video as any).webkitPresentationMode === "picture-in-picture";
+
+  const exitActivePip = () => {
+    const v = video as any;
+    if (
+      v.webkitPresentationMode === "picture-in-picture" &&
+      typeof v.webkitSetPresentationMode === "function"
+    ) {
+      try {
+        v.webkitSetPresentationMode("inline");
+      } catch {}
+    }
+    if (
+      document.pictureInPictureElement === video &&
+      typeof document.exitPictureInPicture === "function"
+    ) {
+      document.exitPictureInPicture().catch(() => {});
+    }
+  };
+
+  const togglePip = () => {
+    if (destroyed) return;
+    const v = video as any;
+    // Prefer WebKit Presentation Mode on iOS Safari / iOS PWA / macOS Safari
+    // so PiP triggers synchronously inside the tap gesture.
+    if (isWebkitPipSupported()) {
+      try {
+        if (v.webkitPresentationMode === "picture-in-picture") {
+          v.webkitSetPresentationMode("inline");
+        } else {
+          if (isUpscaleMode) disableUpscale();
+          if (video.paused && video.readyState >= 1) {
+            video.play().catch(() => {});
+          }
+          v.webkitSetPresentationMode("picture-in-picture");
+        }
+        controls?.syncState();
+        return;
+      } catch {
+        // Fall through to standard PiP API
+      }
+    }
+    if (isStandardPipSupported()) {
+      if (document.pictureInPictureElement === video) {
+        document.exitPictureInPicture?.().catch(() => {});
+      } else {
+        if (isUpscaleMode) disableUpscale();
+        const fsEl = getFullscreenElement();
+        if (fsEl === container) {
+          exitCurrentFullscreen();
+        }
+        video.requestPictureInPicture().catch(() => {});
+      }
+    }
+  };
+
   const toggleUpscale = () => {
     if (destroyed || !upscaler) return;
     if (isUpscaleMode) {
@@ -444,6 +527,9 @@ export function createHlsPlayer(
       options.isDanmakuAllowed ? options.isDanmakuAllowed() : desktopDanmaku,
     isDanmakuActive: () => danmakuActive,
     onToggleDanmaku: options.onToggleDanmaku,
+    isPipSupported,
+    isPipActive,
+    onTogglePip: togglePip,
     isFullscreen: () =>
       Boolean(
         getFullscreenElement() || (video as any).webkitDisplayingFullscreen
@@ -709,12 +795,36 @@ export function createHlsPlayer(
   video.addEventListener(
     "enterpictureinpicture",
     () => {
-      if (!isUpscaleMode) return;
-      disableUpscale();
-      const fsEl = getFullscreenElement();
-      if (fsEl === container) {
-        exitCurrentFullscreen();
+      if (isUpscaleMode) {
+        disableUpscale();
+        const fsEl = getFullscreenElement();
+        if (fsEl === container) {
+          exitCurrentFullscreen();
+        }
       }
+      controls?.syncState();
+    },
+    { signal }
+  );
+  video.addEventListener(
+    "leavepictureinpicture",
+    () => {
+      controls?.syncState();
+      controls?.showControls(true);
+    },
+    { signal }
+  );
+  video.addEventListener(
+    "webkitpresentationmodechanged",
+    () => {
+      if (
+        (video as any).webkitPresentationMode === "picture-in-picture" &&
+        isUpscaleMode
+      ) {
+        disableUpscale();
+      }
+      controls?.syncState();
+      controls?.showControls(true);
     },
     { signal }
   );
@@ -897,6 +1007,7 @@ export function createHlsPlayer(
       upscaler?.destroy();
       upscaler = null;
       container.classList.remove("is-upscaling", "is-controls-visible");
+      exitActivePip();
       destroyHlsInstance();
       try {
         video.pause();

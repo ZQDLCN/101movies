@@ -18,7 +18,7 @@ declare const __VOD_API_VERSION__: string | undefined;
 const VOD_API_VERSION =
   typeof __VOD_API_VERSION__ === "string" && __VOD_API_VERSION__
     ? __VOD_API_VERSION__
-    : "13";
+    : "14";
 
 const API_LS_PREFIX = "api_cache_v7:";
 const API_SS_PREFIX = "api_search_v7:";
