@@ -2984,6 +2984,7 @@ function assembleSourcesFromRawBatch(params: {
               continue;
             }
             if (
+              !isFinaleArcKey(extra.arcKey) &&
               extra.partNumber !== null &&
               extra.partNumber >= 2 &&
               base.partNumber === null &&
@@ -3594,6 +3595,9 @@ async function fetchKeywordRoundBatches(params: {
   const { sites, keyword, roundTimeoutMs, maxSites, hasMatchFn, onOutcome } = params;
   const targets = sites.slice(0, maxSites);
   if (targets.length === 0) return [];
+  const totalTier3Targets = targets.filter(
+    (s) => getSourceQualityTier(s.id) >= 3
+  ).length;
 
   const roundAc = new AbortController();
   const roundStart = Date.now();
@@ -3637,10 +3641,14 @@ async function fetchKeywordRoundBatches(params: {
             tier3QuickMatchCount++;
           }
           const elapsed = Date.now() - roundStart;
-          if (quickMatchCount >= 6 && tier3QuickMatchCount >= 3) {
+          const allTier3Done =
+            totalTier3Targets > 0 && tier3QuickMatchCount >= totalTier3Targets;
+          if (quickMatchCount >= 8 || (allTier3Done && quickMatchCount >= 6)) {
             tightenSoftDeadline(0);
+          } else if (quickMatchCount >= 6 && tier3QuickMatchCount >= 3) {
+            tightenSoftDeadline(Math.max(300, 1400 - elapsed));
           } else if (quickMatchCount >= 4 && tier3QuickMatchCount >= 2) {
-            tightenSoftDeadline(Math.max(250, 900 - elapsed));
+            tightenSoftDeadline(Math.max(350, 1600 - elapsed));
           } else if (quickMatchCount >= 2) {
             tightenSoftDeadline(Math.max(550, 2100 - elapsed));
           } else if (quickMatchCount >= 1) {

@@ -3,7 +3,7 @@ import * as esbuild from "esbuild";
 import ts from "typescript";
 import { defineConfig, Plugin } from "vite";
 
-const VOD_API_VERSION = "14";
+const VOD_API_VERSION = "15";
 
 function vodApiVersionHtmlPlugin(): Plugin {
   return {
