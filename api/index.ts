@@ -17,6 +17,11 @@ import {
 import { handleVodProxyRequest } from "../functions/_shared/vodProxy.js";
 
 const PRIMARY_SYNC_ORIGIN = "https://101movies.pages.dev";
+const ALLOWED_PRIMARY_ORIGINS = new Set([
+  "https://101movies.cc",
+  "https://www.101movies.cc",
+  PRIMARY_SYNC_ORIGIN,
+]);
 const SYNC_PATHS = new Set([
   "/api/sync/code",
   "/api/sync/pair",
@@ -35,7 +40,7 @@ function isAllowedBackupOrigin(candidate: string, url: URL): boolean {
   if (!candidate || candidate === "null") return false;
   if (
     candidate === url.origin ||
-    candidate === PRIMARY_SYNC_ORIGIN ||
+    ALLOWED_PRIMARY_ORIGINS.has(candidate) ||
     PAGES_PREVIEW_ORIGIN_RE.test(candidate)
   ) {
     return true;

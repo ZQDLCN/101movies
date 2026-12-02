@@ -73,7 +73,7 @@ export function getEpisodeLayoutMode(labels: string[]): EpisodeLayoutMode {
 const DEFAULT_SITE_TITLE = "101Movies";
 const DEFAULT_SITE_DESC =
   "Discover and stream trending movies and popular TV shows in high definition. Fast, ad-free streaming with smart TV navigation and real-time TMDB integration.";
-const DEFAULT_SITE_IMAGE = "https://101movies.pages.dev/og-image.png?v=5";
+const DEFAULT_SITE_IMAGE = "https://101movies.cc/og-image.png?v=5";
 
 function formatPlaybackTime(seconds?: number): string {
   if (!seconds || !Number.isFinite(seconds) || seconds < 1) return "0:00";
@@ -521,7 +521,7 @@ export function mount(
       "content",
       "101Movies - Cinematic Streaming Platform"
     );
-    setHeadMeta('meta[property="og:url"]', "content", "https://101movies.pages.dev/");
+    setHeadMeta('meta[property="og:url"]', "content", "https://101movies.cc/");
     setHeadMeta('meta[name="twitter:title"]', "content", DEFAULT_SITE_TITLE);
     setHeadMeta('meta[name="twitter:description"]', "content", DEFAULT_SITE_DESC);
     setHeadMeta('meta[name="twitter:image"]', "content", DEFAULT_SITE_IMAGE);

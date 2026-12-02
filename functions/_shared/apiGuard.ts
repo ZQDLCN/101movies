@@ -1,5 +1,9 @@
 const LOCAL_DEV_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
-const PRIMARY_ORIGIN = "https://101movies.pages.dev";
+const PRIMARY_ORIGINS = new Set([
+  "https://101movies.cc",
+  "https://www.101movies.cc",
+  "https://101movies.pages.dev",
+]);
 const PRIMARY_PREVIEW_ORIGIN_RE =
   /^https:\/\/[a-z0-9-]+\.101movies\.pages\.dev$/i;
 
@@ -9,12 +13,12 @@ export function isLocalDevHost(url: URL): boolean {
 }
 
 function isBackupOrPreviewHost(url: URL): boolean {
-  return !isLocalDevHost(url) && url.origin !== PRIMARY_ORIGIN;
+  return !isLocalDevHost(url) && !PRIMARY_ORIGINS.has(url.origin);
 }
 
 function isPrimaryOrigin(candidate: string): boolean {
   return (
-    candidate === PRIMARY_ORIGIN || PRIMARY_PREVIEW_ORIGIN_RE.test(candidate)
+    PRIMARY_ORIGINS.has(candidate) || PRIMARY_PREVIEW_ORIGIN_RE.test(candidate)
   );
 }
 
