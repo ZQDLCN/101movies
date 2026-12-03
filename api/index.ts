@@ -532,7 +532,7 @@ export async function GET(request: Request): Promise<Response> {
       });
       const cacheControl =
         data.comments.length > 0
-          ? "public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400"
+          ? "public, max-age=3600, s-maxage=604800, stale-while-revalidate=86400"
           : hadError
           ? "no-store"
           : "public, max-age=120, s-maxage=300";
