@@ -1,5 +1,12 @@
 import { api } from "../api";
+import {
+  createDomainMoveCard,
+  openDomainMoveModal,
+  shouldShowDomainMoveCard,
+  type DomainMoveModalController,
+} from "../components/DomainMoveCard";
 import { createMediaCard } from "../components/MediaCard";
+import { openSyncModal, type SyncModalController } from "../components/SyncModal";
 import { getLocalizedCategories, t } from "../i18n";
 import { icons } from "../icons";
 import { MediaItem, normalizeCategoryId } from "../types";
@@ -189,6 +196,28 @@ export function mount(container: HTMLElement): ViewCleanup {
   let moviesRequested = false;
   let tvRequested = false;
   let inactivePreloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeMoveModal: DomainMoveModalController | null = null;
+  let activeSyncModal: SyncModalController | null = null;
+  const showMoveCardOnHome = shouldShowDomainMoveCard();
+  const hasLeadingMoveCard = () =>
+    showMoveCardOnHome && mediaType === "movie";
+
+  const handleOpenMoveModal = (triggerEl?: HTMLElement | null) => {
+    if (signal.aborted || activeMoveModal || activeSyncModal) return;
+    activeMoveModal = openDomainMoveModal({
+      onClose: () => {
+        activeMoveModal = null;
+        triggerEl?.focus({ preventScroll: true });
+      },
+      onOpenSync: () => {
+        activeMoveModal = null;
+        activeSyncModal = openSyncModal(() => {
+          activeSyncModal = null;
+          triggerEl?.focus({ preventScroll: true });
+        });
+      },
+    });
+  };
 
   const updateMediaToggle = () => {
     const tabW = gridState.isMobileView ? 72 : 88;
@@ -230,7 +259,8 @@ export function mount(container: HTMLElement): ViewCleanup {
   const goNext = () => {
     const activeItems = mediaType === "movie" ? trendingMovies : trendingTV;
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalPages = Math.ceil(activeItems.length / itemsPerPage);
+    const totalCount = activeItems.length + (hasLeadingMoveCard() ? 1 : 0);
+    const totalPages = Math.ceil(totalCount / itemsPerPage);
     if (page < totalPages - 1) setPage(page + 1);
   };
 
@@ -252,8 +282,10 @@ export function mount(container: HTMLElement): ViewCleanup {
     const activeItems = mediaType === "movie" ? trendingMovies : trendingTV;
     const loading = mediaType === "movie" ? loadingMovies : loadingTV;
     const hasError = mediaType === "movie" ? errorMovies : errorTV;
+    const includeMoveCard = hasLeadingMoveCard();
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalPages = Math.ceil(activeItems.length / itemsPerPage);
+    const totalCount = activeItems.length + (includeMoveCard ? 1 : 0);
+    const totalPages = Math.ceil(totalCount / itemsPerPage);
 
     if (page >= totalPages && totalPages > 0) {
       page = Math.max(0, totalPages - 1);
@@ -291,19 +323,31 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     gridRenderAbort = new AbortController();
-    const visibleItems = activeItems.slice(
-      page * itemsPerPage,
-      (page + 1) * itemsPerPage
-    );
-    const placeholderCount = Math.max(0, itemsPerPage - visibleItems.length);
+    const showMoveHere = includeMoveCard && page === 0;
+    const sliceStart = includeMoveCard
+      ? Math.max(0, page * itemsPerPage - 1)
+      : page * itemsPerPage;
+    const sliceCount = showMoveHere
+      ? Math.max(0, itemsPerPage - 1)
+      : itemsPerPage;
+    const visibleItems = activeItems.slice(sliceStart, sliceStart + sliceCount);
+    const renderedCount = (showMoveHere ? 1 : 0) + visibleItems.length;
+    const placeholderCount = Math.max(0, itemsPerPage - renderedCount);
 
     const frag = document.createDocumentFragment();
+    if (showMoveHere) {
+      const moveCard = createDomainMoveCard({
+        onOpen: () => handleOpenMoveModal(moveCard),
+        signal: gridRenderAbort.signal,
+      });
+      frag.appendChild(moveCard);
+    }
     visibleItems.forEach((item, index) => {
       frag.appendChild(
         createMediaCard({
           item,
           colsPerRow: gridState.colsPerRow,
-          isPriority: index < gridState.colsPerRow,
+          isPriority: index + (showMoveHere ? 1 : 0) < gridState.colsPerRow,
           signal: gridRenderAbort!.signal,
         })
       );
@@ -410,6 +454,10 @@ export function mount(container: HTMLElement): ViewCleanup {
 
   return {
     destroy() {
+      activeMoveModal?.destroy();
+      activeMoveModal = null;
+      activeSyncModal?.destroy();
+      activeSyncModal = null;
       ac.abort();
       if (inactivePreloadTimer !== null) {
         clearTimeout(inactivePreloadTimer);
