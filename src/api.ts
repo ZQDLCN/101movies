@@ -876,11 +876,11 @@ function buildRankingsPath(
 }
 
 function buildSearchPath(trimmedQuery: string): string {
-  return `/api/tmdb/search?q=${encodeURIComponent(trimmedQuery)}&v=7`;
+  return `/api/tmdb/search?q=${encodeURIComponent(trimmedQuery)}&v=8`;
 }
 
 function buildDetailsPath(type: "movie" | "tv", id: string): string {
-  return `/api/tmdb/${type}/${encodeURIComponent(id)}?v=7`;
+  return `/api/tmdb/${type}/${encodeURIComponent(id)}?v=8`;
 }
 
 export const api = {

@@ -5,6 +5,7 @@ import {
   getFastProbeVodSites,
   isIncompatibleTvSpinOffOrAdaptation,
   isIncompatibleVodCategory,
+  isChineseTitle,
   parseSeasonInfo,
   prepareTargetTitles,
   setBoundedCache,
@@ -213,7 +214,7 @@ async function prepareProbeContext(
   const availKey = `${type}:${tmdbId}`;
 
   let primaryZhTitle =
-    item.zh_title && /[\u4e00-\u9fff]/.test(item.zh_title)
+    item.zh_title && isChineseTitle(String(item.zh_title))
       ? toSimplifiedChinese(item.zh_title.trim())
       : undefined;
 
@@ -250,14 +251,14 @@ async function prepareProbeContext(
         const allZhTitles = new Set<string>();
 
         const zh = metaData.title || metaData.name;
-        if (zh && /[\u4e00-\u9fff]/.test(zh)) allZhTitles.add(zh.trim());
+        if (zh && isChineseTitle(String(zh))) allZhTitles.add(zh.trim());
 
         if (Array.isArray(metaData?.translations?.translations)) {
-          for (const region of ["CN", "SG", "TW", "HK"]) {
+          for (const region of ["CN", "SG", "TW", "HK", "MO"]) {
             for (const tr of metaData.translations.translations) {
               if (tr?.iso_639_1 === "zh" && tr?.iso_3166_1 === region) {
                 const t = tr?.data?.title || tr?.data?.name;
-                if (t && /[\u4e00-\u9fff]/.test(t)) {
+                if (t && isChineseTitle(String(t))) {
                   allZhTitles.add(t.trim());
                 }
               }
@@ -270,10 +271,25 @@ async function prepareProbeContext(
           : Array.isArray(metaData?.alternative_titles?.results)
           ? metaData.alternative_titles.results
           : [];
+        const zhRegions = ["CN", "SG", "TW", "HK", "MO"];
+        const zhRegionSet = new Set(zhRegions);
+        for (const region of zhRegions) {
+          for (const alt of altList) {
+            const altRegion = String(alt?.iso_3166_1 || "").toUpperCase().trim();
+            if (altRegion !== region) continue;
+            const t = alt.title || alt.name;
+            if (t && isChineseTitle(String(t))) {
+              allZhTitles.add(String(t).trim());
+            }
+          }
+        }
         for (const alt of altList) {
+          const altRegion = String(alt?.iso_3166_1 || "").toUpperCase().trim();
+          if (altRegion && !zhRegionSet.has(altRegion)) continue;
+          if (altRegion) continue;
           const t = alt.title || alt.name;
-          if (t && /[\u4e00-\u9fff]/.test(t)) {
-            allZhTitles.add(t.trim());
+          if (t && isChineseTitle(String(t))) {
+            allZhTitles.add(String(t).trim());
           }
         }
 

@@ -5,6 +5,8 @@ import {
 } from "./tmdb.js";
 import {
   filterItemsByServerAvailability,
+  hasJapaneseOrKoreanScript,
+  isChineseTitle,
   parseSeasonInfo,
   resolveFallbackParentTitlesFromVod,
   toSimplifiedChinese,
@@ -100,9 +102,12 @@ async function fetchAndScoreTmdbCandidates(
       const key = `${item.media_type}:${item.id}`;
       const t = item.title || item.name;
       if (t) {
-        if (/[\u4e00-\u9fff]/.test(t)) {
+        if (isChineseTitle(t)) {
           zhMap.set(key, toSimplifiedChinese(t.trim()));
-        } else {
+        } else if (
+          (!isFromZhEndpoint || !hasJapaneseOrKoreanScript(t)) &&
+          !enMap.has(key)
+        ) {
           enMap.set(key, t.trim());
         }
       }
@@ -123,7 +128,7 @@ async function fetchAndScoreTmdbCandidates(
     const key = `${item.media_type}:${item.id}`;
     const zhTitle =
       zhMap.get(key) ||
-      (isZhQuery && /[\u4e00-\u9fff]/.test(item.title || item.name)
+      (isZhQuery && isChineseTitle(String(item.title || item.name || ""))
         ? toSimplifiedChinese(item.title || item.name)
         : undefined);
     const enTitle =
@@ -200,10 +205,16 @@ export async function searchTmdbWithVodAvailability(
   }
 
   if (compactQuery && compactQuery !== query && compactQuery !== cleanQuery) {
-    fetchConfigs.push({
-      url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(compactQuery)}&page=1&language=zh-CN&api_key=${apiKey}`,
-      isZh: true,
-    });
+    fetchConfigs.push(
+      {
+        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(compactQuery)}&page=1&api_key=${apiKey}`,
+        isZh: false,
+      },
+      {
+        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(compactQuery)}&page=1&language=zh-CN&api_key=${apiKey}`,
+        isZh: true,
+      }
+    );
   }
 
   const seasonBaseQuery = parseSeasonInfo(query).baseTitle;

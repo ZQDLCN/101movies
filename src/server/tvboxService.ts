@@ -10,6 +10,19 @@ import type {
 } from "../types.js";
 import { toSimplifiedChinese } from "../zhSimp.js";
 
+const JAPANESE_OR_KOREAN_SCRIPT_RE =
+  /[\u3040-\u309f\u30a0-\u30ff\u31f0-\u31ff\uff65-\uff9f\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/;
+const ZH_ALT_TITLE_REGIONS = ["CN", "SG", "TW", "HK", "MO"] as const;
+const ZH_ALT_TITLE_REGION_SET = new Set<string>(ZH_ALT_TITLE_REGIONS);
+
+export function hasJapaneseOrKoreanScript(str: string): boolean {
+  return JAPANESE_OR_KOREAN_SCRIPT_RE.test(str);
+}
+
+export function isChineseTitle(str: string): boolean {
+  return /[\u4e00-\u9fff]/.test(str) && !JAPANESE_OR_KOREAN_SCRIPT_RE.test(str);
+}
+
 // Public defaults intentionally empty; production/dev sources load via VOD_SITES_JSON or local config.
 export const AWESOME_ZHUIJU_TVBOX_CONFIGS: TvboxConfigItem[] = [];
 
@@ -870,12 +883,12 @@ export function buildSearchKeywords(
   const toPreferredQuery = (raw: string): string => {
     const simp = toSimplifiedChinese(stripYearSuffix(raw)).trim();
     if (!simp) return "";
-    if (mediaType === "tv" && /[\u4e00-\u9fff]/.test(simp)) {
+    if (mediaType === "tv" && isChineseTitle(simp)) {
       const { baseTitle } = parseSeasonInfo(simp);
       const target = baseTitle || simp;
       return generateZhTitleVariants(target, "tv").probeKeyword || target;
     }
-    if (/[\u4e00-\u9fff]/.test(simp)) {
+    if (isChineseTitle(simp)) {
       return generateZhTitleVariants(simp, mediaType).probeKeyword || simp;
     }
     return simp;
@@ -888,7 +901,7 @@ export function buildSearchKeywords(
       if (!raw || typeof raw !== "string") continue;
       const simp = toSimplifiedChinese(stripYearSuffix(raw)).trim();
       if (!simp) continue;
-      if (/[\u4e00-\u9fff]|^(?:19|20)\d{2}$/.test(simp)) {
+      if (isChineseTitle(simp) || /^(?:19|20)\d{2}$/.test(simp)) {
         zh.push(simp);
       } else {
         other.push(simp);
@@ -3319,7 +3332,7 @@ async function getTmdbCandidateMetadata(
     typeof caches !== "undefined" ? (caches as any).default : null;
   const edgeCacheReq =
     tmdbId && edgeCache
-      ? new Request(`https://tmdb-meta.101movies.internal/v6/${type}/${tmdbId}`, {
+      ? new Request(`https://tmdb-meta.101movies.internal/v7/${type}/${tmdbId}`, {
           method: "GET",
         })
       : null;
@@ -3452,7 +3465,7 @@ async function getTmdbCandidateMetadata(
         }
 
         const officialZhTitles = new Set<string>();
-        if (zhTitle && /[\u4e00-\u9fff]/.test(zhTitle)) {
+        if (zhTitle && isChineseTitle(zhTitle)) {
           officialZhTitles.add(zhTitle.trim());
         }
 
@@ -3466,8 +3479,10 @@ async function getTmdbCandidateMetadata(
               const trTitle = tr?.data?.title || tr?.data?.name;
               if (
                 trTitle &&
-                (/[\u4e00-\u9fff]/.test(trTitle) ||
-                  (region === "CN" && String(trTitle).trim().length >= 2))
+                (isChineseTitle(trTitle) ||
+                  (region === "CN" &&
+                    !hasJapaneseOrKoreanScript(String(trTitle)) &&
+                    String(trTitle).trim().length >= 2))
               ) {
                 officialZhTitles.add(String(trTitle).trim());
               }
@@ -3481,15 +3496,28 @@ async function getTmdbCandidateMetadata(
           : Array.isArray(d?.alternative_titles?.titles)
           ? d.alternative_titles.titles
           : [];
+        for (const region of ZH_ALT_TITLE_REGIONS) {
+          for (const alt of altList) {
+            const altRegion = String(alt?.iso_3166_1 || "").toUpperCase().trim();
+            if (altRegion !== region) continue;
+            const altTitle = alt?.title || alt?.name;
+            if (altTitle && isChineseTitle(String(altTitle))) {
+              altZhTitles.add(String(altTitle).trim());
+            }
+          }
+        }
         for (const alt of altList) {
+          const altRegion = String(alt?.iso_3166_1 || "").toUpperCase().trim();
+          if (altRegion && !ZH_ALT_TITLE_REGION_SET.has(altRegion)) continue;
+          if (altRegion) continue;
           const altTitle = alt?.title || alt?.name;
-          if (altTitle && /[\u4e00-\u9fff]/.test(altTitle)) {
+          if (altTitle && isChineseTitle(String(altTitle))) {
             altZhTitles.add(String(altTitle).trim());
           }
         }
 
         for (const t of officialZhTitles) {
-          if (!primaryZhTitle && /[\u4e00-\u9fff]/.test(t)) {
+          if (!primaryZhTitle && isChineseTitle(t)) {
             primaryZhTitle = toSimplifiedChinese(t);
           }
           addPrimaryTitle(t);
@@ -3564,7 +3592,9 @@ async function getTmdbCandidateMetadata(
     seasons,
     expiresAt: Date.now() + 60 * 60 * 1000,
   };
-  setBoundedCache(tmdbMetadataCache, cacheKey, meta, 500);
+  if (candidateTitles.length > 0) {
+    setBoundedCache(tmdbMetadataCache, cacheKey, meta, 500);
+  }
 
   if (edgeCache && edgeCacheReq && candidateTitles.length > 0) {
     edgeCache

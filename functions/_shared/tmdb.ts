@@ -1,5 +1,6 @@
 import {
   filterItemsByServerAvailability,
+  isChineseTitle,
   setBoundedCache,
   toSimplifiedChinese,
 } from "./tvboxService.js";
@@ -70,10 +71,10 @@ export function normalizeMediaItemTitles(item: any): any {
   const enTitle = String(item.title || item.name || "").trim();
   const rawOrigTitle = String(item.original_title || item.original_name || "").trim();
   const simpExistingZh =
-    item.zh_title && hasChineseChars(String(item.zh_title))
+    item.zh_title && isChineseTitle(String(item.zh_title))
       ? toSimplifiedChinese(String(item.zh_title).trim())
       : undefined;
-  const simpOrigTitle = hasChineseChars(rawOrigTitle)
+  const simpOrigTitle = isChineseTitle(rawOrigTitle)
     ? toSimplifiedChinese(rawOrigTitle)
     : undefined;
   const simpTitle = simpExistingZh || simpOrigTitle;
@@ -153,7 +154,7 @@ export async function fetchTmdb(
       for (const item of (settled.value as any).results) {
         if (item && typeof item.id === "number") {
           const t = item.title || item.name;
-          if (t && hasChineseChars(t)) {
+          if (t && isChineseTitle(t)) {
             zhMap.set(item.id, toSimplifiedChinese(t.trim()));
           }
         }
@@ -237,7 +238,7 @@ export async function fetchTrendingRegion(
       for (const item of (settled.value as any).results) {
         if (item && typeof item.id === "number") {
           const t = item.title || item.name;
-          if (t && hasChineseChars(t)) {
+          if (t && isChineseTitle(t)) {
             zhMap.set(item.id, toSimplifiedChinese(t.trim()));
           }
         }
@@ -297,7 +298,8 @@ const ZH_TRANSLATION_REGIONS = ["CN", "SG", "TW", "HK", "MO"];
 
 function findZhTranslationText(
   zhData: any,
-  pickText: (data: any) => string
+  pickText: (data: any) => string,
+  validator: (str: string) => boolean = hasChineseChars
 ): string {
   const transList = Array.isArray(zhData?.translations?.translations)
     ? zhData.translations.translations
@@ -307,7 +309,7 @@ function findZhTranslationText(
       (tr: any) =>
         tr?.iso_639_1 === "zh" &&
         tr?.iso_3166_1 === region &&
-        hasChineseChars(String(pickText(tr?.data) || ""))
+        validator(String(pickText(tr?.data) || ""))
     );
     if (found) {
       return String(pickText(found.data) || "").trim();
@@ -316,7 +318,7 @@ function findZhTranslationText(
   const fallback = transList.find(
     (tr: any) =>
       tr?.iso_639_1 === "zh" &&
-      hasChineseChars(String(pickText(tr?.data) || ""))
+      validator(String(pickText(tr?.data) || ""))
   );
   return fallback ? String(pickText(fallback.data) || "").trim() : "";
 }
@@ -445,14 +447,15 @@ export async function fetchMediaDetails(
   const zhPrimary = (zhData.title || zhData.name || "").trim();
   const origPrimary = (enData.original_title || enData.original_name || "").trim();
 
-  if (hasChineseChars(zhPrimary)) {
+  if (isChineseTitle(zhPrimary)) {
     rawZhTitle = zhPrimary;
-  } else if (hasChineseChars(origPrimary)) {
+  } else if (isChineseTitle(origPrimary)) {
     rawZhTitle = origPrimary;
   } else {
     rawZhTitle = findZhTranslationText(
       zhData,
-      (data) => data?.title || data?.name || ""
+      (data) => data?.title || data?.name || "",
+      isChineseTitle
     );
     if (!rawZhTitle) {
       const altList = Array.isArray(zhData?.alternative_titles?.results)
@@ -460,11 +463,26 @@ export async function fetchMediaDetails(
         : Array.isArray(zhData?.alternative_titles?.titles)
         ? zhData.alternative_titles.titles
         : [];
-      const foundAlt = altList.find((a: any) =>
-        hasChineseChars(String(a?.title || a?.name || ""))
-      );
-      if (foundAlt) {
-        rawZhTitle = String(foundAlt.title || foundAlt.name).trim();
+      for (const region of ZH_TRANSLATION_REGIONS) {
+        const foundAlt = altList.find(
+          (a: any) =>
+            String(a?.iso_3166_1 || "").toUpperCase().trim() === region &&
+            isChineseTitle(String(a?.title || a?.name || ""))
+        );
+        if (foundAlt) {
+          rawZhTitle = String(foundAlt.title || foundAlt.name).trim();
+          break;
+        }
+      }
+      if (!rawZhTitle) {
+        const foundAlt = altList.find(
+          (a: any) =>
+            !String(a?.iso_3166_1 || "").trim() &&
+            isChineseTitle(String(a?.title || a?.name || ""))
+        );
+        if (foundAlt) {
+          rawZhTitle = String(foundAlt.title || foundAlt.name).trim();
+        }
       }
     }
   }
