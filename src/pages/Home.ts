@@ -199,8 +199,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   let activeMoveModal: DomainMoveModalController | null = null;
   let activeSyncModal: SyncModalController | null = null;
   const showMoveCardOnHome = shouldShowDomainMoveCard();
-  const hasLeadingMoveCard = () =>
-    showMoveCardOnHome && mediaType === "movie";
+  const hasLeadingMoveCard = () => showMoveCardOnHome;
 
   const handleOpenMoveModal = (triggerEl?: HTMLElement | null) => {
     if (signal.aborted || activeMoveModal || activeSyncModal) return;
