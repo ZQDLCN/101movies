@@ -4659,6 +4659,14 @@ export async function checkMediaHasPlayableStreams(
   }
 
   const keywordsToProbe = searchKeywords.slice(0, 2);
+  if (
+    meta.releaseYear &&
+    /^(19|20)\d{2}$/.test(meta.releaseYear) &&
+    searchKeywords[0] &&
+    !searchKeywords[0].includes(meta.releaseYear)
+  ) {
+    keywordsToProbe.push(`${searchKeywords[0]}${meta.releaseYear}`);
+  }
 
   for (const kw of keywordsToProbe) {
     try {

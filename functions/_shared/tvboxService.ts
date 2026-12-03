@@ -61,7 +61,21 @@ export function hasPlayableStreamWithoutParsing(
   return false;
 }
 
-type ProbeResult = "hit" | "miss" | "error";
+type ProbeResult = "hit" | "miss" | "truncated" | "error";
+
+function buildYearQualifiedQuery(
+  primaryQuery: string,
+  releaseYear?: string
+): string {
+  if (
+    !releaseYear ||
+    !/^(19|20)\d{2}$/.test(releaseYear) ||
+    primaryQuery.includes(releaseYear)
+  ) {
+    return primaryQuery;
+  }
+  return `${primaryQuery}${releaseYear}`;
+}
 
 async function probeVodSiteForMedia(
   siteUrl: string,
@@ -153,7 +167,12 @@ async function probeVodSiteForMedia(
 
       return "hit";
     }
-    return "miss";
+    const pageCount = Number(data?.pagecount || 1);
+    const total = Number(data?.total || 0);
+    const isTruncated =
+      (Number.isFinite(pageCount) && pageCount > 1) ||
+      (Number.isFinite(total) && total > list.length);
+    return isTruncated ? "truncated" : "miss";
   } catch {
     return "error";
   }
@@ -205,7 +224,8 @@ async function prepareProbeContext(
   item: any,
   defaultType: "movie" | "tv",
   tmdbApiKey?: string,
-  budgetTracker?: { used: number; max: number }
+  budgetTracker?: { used: number; max: number },
+  tmdbDetailBudget?: { used: number; max: number }
 ): Promise<ProbeContext | null> {
   if (!item || !item.id) return null;
   const type: "movie" | "tv" =
@@ -234,7 +254,14 @@ async function prepareProbeContext(
       : undefined;
 
   // Only look up TMDB detail translations for the rare item lacking any CJK list title
-  if (!primaryZhTitle && tmdbApiKey && tracker.used < tracker.max - 2 && consumeBudget(tracker)) {
+  if (
+    !primaryZhTitle &&
+    tmdbApiKey &&
+    (!tmdbDetailBudget || tmdbDetailBudget.used < tmdbDetailBudget.max) &&
+    tracker.used < tracker.max - 2 &&
+    consumeBudget(tracker)
+  ) {
+    if (tmdbDetailBudget) tmdbDetailBudget.used++;
     try {
       const metaRes = await fetch(
         `https://api.themoviedb.org/3/${type}/${tmdbId}?language=zh-CN&append_to_response=translations,alternative_titles&api_key=${tmdbApiKey}`,
@@ -366,12 +393,16 @@ export async function checkMediaHasPlayableStreams(
 
   let available = false;
   let verifiedMissCount = 0;
+  let prevTruncated = false;
 
   for (const site of fastProbeSites) {
     if (!consumeBudget(tracker)) break;
+    const kw = prevTruncated
+      ? buildYearQualifiedQuery(ctx.primaryQuery, ctx.releaseYear)
+      : ctx.primaryQuery;
     const outcome = await probeVodSiteForMedia(
       site.url,
-      ctx.primaryQuery,
+      kw,
       ctx.preparedTargets,
       ctx.releaseYear,
       ctx.type,
@@ -385,6 +416,8 @@ export async function checkMediaHasPlayableStreams(
     }
     if (outcome === "miss") {
       verifiedMissCount++;
+    } else if (outcome === "truncated") {
+      prevTruncated = true;
     }
   }
 
@@ -436,6 +469,10 @@ export async function filterItemsByServerAvailability(
 
   const contextPoolSize = Math.min(8, uncachedItems.length);
   const preparedContexts: ProbeContext[] = [];
+  const tmdbDetailBudget = {
+    used: 0,
+    max: Math.min(8, Math.floor(budgetTracker.max * 0.3)),
+  };
   let ctxCursor = 0;
   await Promise.all(
     Array.from({ length: contextPoolSize }, async () => {
@@ -448,7 +485,8 @@ export async function filterItemsByServerAvailability(
           item,
           defaultType,
           tmdbApiKey,
-          budgetTracker
+          budgetTracker,
+          tmdbDetailBudget
         );
         if (ctx) preparedContexts.push(ctx);
       }
@@ -458,7 +496,11 @@ export async function filterItemsByServerAvailability(
   preparedContexts.sort((a, b) => a.idx - b.idx);
   const pass1Site = fastProbeSites[0];
   const pass2Site = fastProbeSites[1];
-  const pass1Misses: { ctx: ProbeContext; pass1VerifiedMiss: boolean }[] = [];
+  const pass1Misses: {
+    ctx: ProbeContext;
+    pass1VerifiedMiss: boolean;
+    pass1Truncated: boolean;
+  }[] = [];
 
   const remainingForProbes = Math.max(0, budgetTracker.max - budgetTracker.used);
   const pass1Limit = pass2Site
@@ -509,10 +551,25 @@ export async function filterItemsByServerAvailability(
             storeAvailabilityCache(ctx.availKey, true, ctx.primaryZhTitle);
           } else if (outcome === "miss") {
             pass1VerifiedCount++;
-            pass1Misses.push({ ctx, pass1VerifiedMiss: true });
+            pass1Misses.push({
+              ctx,
+              pass1VerifiedMiss: true,
+              pass1Truncated: false,
+            });
+          } else if (outcome === "truncated") {
+            pass1VerifiedCount++;
+            pass1Misses.push({
+              ctx,
+              pass1VerifiedMiss: false,
+              pass1Truncated: true,
+            });
           } else {
             pass1Errors++;
-            pass1Misses.push({ ctx, pass1VerifiedMiss: false });
+            pass1Misses.push({
+              ctx,
+              pass1VerifiedMiss: false,
+              pass1Truncated: false,
+            });
             if (pass1Errors >= 4 && pass1VerifiedCount === 0) {
               pass1BailOut = true;
             }
@@ -527,7 +584,11 @@ export async function filterItemsByServerAvailability(
   if (pass1BailOut) {
     for (const ctx of preparedContexts) {
       if (!pass1AttemptedIndices.has(ctx.idx)) {
-        pass1Misses.push({ ctx, pass1VerifiedMiss: false });
+        pass1Misses.push({
+          ctx,
+          pass1VerifiedMiss: false,
+          pass1Truncated: false,
+        });
       }
     }
   }
@@ -550,12 +611,16 @@ export async function filterItemsByServerAvailability(
           if (availableCount >= maxAvailableItems) break;
           const pos = pass2Cursor++;
           if (pos >= pass1Misses.length) break;
-          const { ctx, pass1VerifiedMiss } = pass1Misses[pos];
+          const { ctx, pass1VerifiedMiss, pass1Truncated } = pass1Misses[pos];
           if (!consumeBudget(budgetTracker)) break;
+
+          const pass2Query = pass1Truncated
+            ? buildYearQualifiedQuery(ctx.primaryQuery, ctx.releaseYear)
+            : ctx.primaryQuery;
 
           const outcome = await probeVodSiteForMedia(
             pass2Site.url,
-            ctx.primaryQuery,
+            pass2Query,
             ctx.preparedTargets,
             ctx.releaseYear,
             ctx.type,
@@ -573,6 +638,8 @@ export async function filterItemsByServerAvailability(
             if (pass1VerifiedMiss) {
               storeAvailabilityCache(ctx.availKey, false, ctx.primaryZhTitle);
             }
+          } else if (outcome === "truncated") {
+            pass2VerifiedCount++;
           } else {
             pass2Errors++;
           }
