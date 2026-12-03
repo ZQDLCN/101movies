@@ -229,16 +229,22 @@ export async function fetchDanmuForMedia(
       if (!best) continue;
 
       const episodeId = String(best.episodeId).trim();
-      const commentRes = await fetch(
-        `${baseUrl}/api/v2/comment/${encodeURIComponent(episodeId)}?format=json`,
-        {
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(8_000),
-        }
-      );
+      const matchedUrl =
+        typeof best.url === "string" ? best.url.trim() : "";
+      const commentEndpoint = /^https?:\/\//i.test(matchedUrl)
+        ? `${baseUrl}/api/v2/comment?url=${encodeURIComponent(matchedUrl)}&format=json`
+        : `${baseUrl}/api/v2/comment/${encodeURIComponent(episodeId)}?format=json`;
+      const commentRes = await fetch(commentEndpoint, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(8_000),
+      });
 
       if (!commentRes.ok) {
-        if (commentRes.status >= 500 || commentRes.status === 429) {
+        if (
+          commentRes.status >= 500 ||
+          commentRes.status === 429 ||
+          commentRes.status === 404
+        ) {
           hadError = true;
         }
         continue;
