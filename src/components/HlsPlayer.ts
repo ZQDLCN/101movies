@@ -5,6 +5,7 @@ import {
   getBackupVodProxyUrl,
   isBackupApiActive,
   isManifestOnlyBackupActive,
+  signVodProxyUrl,
 } from "../api";
 import { stripM3u8Ads } from "../m3u8Filter";
 import type { DanmakuTuple } from "../types";
@@ -671,7 +672,11 @@ export function createHlsPlayer(
     const effectiveSrc = getEffectiveSrc();
 
     if (isMp4) {
-      video.src = effectiveSrc;
+      const resolvedSrc = effectiveSrc.includes("/api/vod/proxy")
+        ? await signVodProxyUrl(effectiveSrc, signal)
+        : effectiveSrc;
+      if (destroyed || gen !== playbackGen) return;
+      video.src = resolvedSrc;
       if (typeof video.load === "function") {
         video.load();
       }
@@ -810,13 +815,18 @@ export function createHlsPlayer(
       if (useDirectNativeHls) {
         triedDirectNative = true;
       }
-      video.src = useDirectNativeHls
+      const rawNativeSrc = useDirectNativeHls
         ? normalizedSrc
         : backupManifestUrl
         ? backupManifestUrl
         : useProxy || alreadyProxied
         ? effectiveSrc
         : buildVodProxyUrl(normalizedSrc, "manifest");
+      const resolvedNativeSrc = rawNativeSrc.includes("/api/vod/proxy")
+        ? await signVodProxyUrl(rawNativeSrc, signal)
+        : rawNativeSrc;
+      if (destroyed || gen !== playbackGen) return;
+      video.src = resolvedNativeSrc;
       if (typeof video.load === "function") {
         video.load();
       }

@@ -2,11 +2,18 @@ import {
   applyApiCorsHeaders,
   buildForbiddenResponse,
   evaluateSameOriginGuard,
+  isAllowedOrigin,
+  isBackupOrPreviewHost,
   isLocalDevHost,
   isOgApiPath,
   isVodProxyApiPath,
 } from "../_shared/apiGuard";
 import { configureVodSitesFromEnv } from "../_shared/tvboxService";
+import {
+  canFallbackToVodProxySignature,
+  getVodProxySigningSecret,
+  verifyVodProxySignature,
+} from "../_shared/vodProxySign";
 
 const EDGE_CACHE_VERSION = "v7";
 const REVALIDATION_LOCK_TTL_MS = 20_000;
@@ -117,9 +124,28 @@ export const onRequest: PagesFunction = async (context) => {
     const requireSignal = isVodProxy || !isLocalDevHost(url);
     const guard = evaluateSameOriginGuard(context.request, url, requireSignal);
     if (!guard.allowed) {
-      return buildForbiddenResponse(url);
+      let signedVodAllowed = false;
+      if (
+        isVodProxy &&
+        context.request.method === "GET" &&
+        url.searchParams.get("sign") !== "1" &&
+        canFallbackToVodProxySignature(context.request, url, isAllowedOrigin)
+      ) {
+        const signingSecret = getVodProxySigningSecret(
+          context.env as Record<string, any>
+        );
+        signedVodAllowed = await verifyVodProxySignature(
+          url,
+          signingSecret,
+          isBackupOrPreviewHost(url)
+        );
+      }
+      if (!signedVodAllowed) {
+        return buildForbiddenResponse(url);
+      }
+    } else {
+      allowedCorsOrigin = guard.corsOrigin;
     }
-    allowedCorsOrigin = guard.corsOrigin;
   }
 
   configureVodSitesFromEnv(context.env as Record<string, any>);

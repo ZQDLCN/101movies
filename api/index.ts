@@ -14,7 +14,16 @@ import {
   configureVodSitesFromEnv,
   resolveStreamsForMedia,
 } from "../functions/_shared/tvboxService.js";
-import { handleVodProxyRequest } from "../functions/_shared/vodProxy.js";
+import {
+  handleVodProxyRequest,
+  validateProxyTargetUrl,
+} from "../functions/_shared/vodProxy.js";
+import {
+  canFallbackToVodProxySignature,
+  createVodProxySigner,
+  getVodProxySigningSecret,
+  verifyVodProxySignature,
+} from "../functions/_shared/vodProxySign.js";
 
 const PRIMARY_SYNC_ORIGIN = "https://101movies.pages.dev";
 const ALLOWED_PRIMARY_ORIGINS = new Set([
@@ -436,9 +445,17 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
+  const signingSecret = getVodProxySigningSecret(process.env);
   const guard = evaluateBackupGuard(request, url);
   if (!guard.allowed) {
-    return buildBackupForbiddenResponse();
+    const isSignedVodProxy =
+      path === "/api/vod/proxy" &&
+      url.searchParams.get("sign") !== "1" &&
+      canFallbackToVodProxySignature(request, url, isAllowedBackupOrigin) &&
+      (await verifyVodProxySignature(url, signingSecret, true));
+    if (!isSignedVodProxy) {
+      return buildBackupForbiddenResponse();
+    }
   }
   const corsOrigin = guard.corsOrigin;
   configureVodSitesFromEnv(process.env);
@@ -598,6 +615,28 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   if (path === "/api/vod/proxy") {
+    if (url.searchParams.get("sign") === "1") {
+      if (!guard.allowed) {
+        return buildBackupForbiddenResponse();
+      }
+      const targetUrl = (url.searchParams.get("url") || "").trim();
+      const validation = validateProxyTargetUrl(targetUrl);
+      if ("reason" in validation) {
+        return jsonWithCors({ error: validation.reason }, corsOrigin, {
+          status: 400,
+          cacheControl: "no-store",
+        });
+      }
+      const signer = await createVodProxySigner(signingSecret);
+      const signedUrl = signer
+        ? await signer.signExactUrl(targetUrl, "manifest")
+        : `/api/vod/proxy?mode=manifest&url=${encodeURIComponent(targetUrl)}`;
+      return jsonWithCors(
+        { url: signedUrl, exp: signer?.exp ?? 0 },
+        corsOrigin,
+        { cacheControl: "no-store" }
+      );
+    }
     return handleVodProxyRequest({
       targetUrl: url.searchParams.get("url") || "",
       reqOrigin: url.origin,
@@ -606,6 +645,7 @@ export async function GET(request: Request): Promise<Response> {
       mode: "manifest",
       manifestOnlyEnforced: true,
       timeoutMs: 12000,
+      signingSecret,
     });
   }
 

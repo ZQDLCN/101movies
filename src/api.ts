@@ -206,6 +206,51 @@ export function buildVodProxyUrl(
     : `/api/vod/proxy?mode=manifest&url=${encoded}`;
 }
 
+export async function signVodProxyUrl(
+  proxyUrl: string,
+  signal?: AbortSignal
+): Promise<string> {
+  if (
+    !proxyUrl ||
+    !proxyUrl.includes("/api/vod/proxy") ||
+    /[?&]sig=/.test(proxyUrl)
+  ) {
+    return proxyUrl;
+  }
+
+  const signEndpoint =
+    proxyUrl + (proxyUrl.includes("?") ? "&" : "?") + "sign=1";
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    const fetchPromise = fetch(signEndpoint, signal ? { signal } : undefined);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error("Sign timeout"));
+      }, 4000);
+    });
+    const res = await Promise.race([fetchPromise, timeoutPromise]);
+    if (!res.ok) return proxyUrl;
+    const data = (await res.json()) as { url?: unknown };
+    if (
+      typeof data?.url !== "string" ||
+      !data.url.startsWith("/api/vod/proxy")
+    ) {
+      return proxyUrl;
+    }
+    if (/^https?:\/\//i.test(proxyUrl)) {
+      return `${new URL(proxyUrl).origin}${data.url}`;
+    }
+    return data.url;
+  } catch {
+    return proxyUrl;
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
 function getStorage(kind: "local" | "session"): Storage | null {
   if (typeof window === "undefined") return null;
   try {

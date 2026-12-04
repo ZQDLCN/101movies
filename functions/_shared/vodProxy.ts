@@ -1,4 +1,9 @@
 import { stripM3u8Ads } from "../../src/m3u8Filter.js";
+import {
+  createVodProxySigner,
+  getVodProxyDirPrefix,
+  type VodProxyMode,
+} from "./vodProxySign.js";
 
 export interface ProxyUrlValidationOk {
   ok: true;
@@ -287,15 +292,39 @@ function isAllowedMediaMime(contentType: string): boolean {
   return ALLOWED_MEDIA_MIME_TYPES.has(mime);
 }
 
-export function rewriteM3u8Playlist(
-  text: string,
+function rewriteM3u8Lines(
+  cleanedText: string,
   baseUrl: URL,
-  options?: { manifestOnly?: boolean; reqOrigin?: string }
+  options?: {
+    manifestOnly?: boolean;
+    reqOrigin?: string;
+    onProxyTarget?: (
+      absUrl: URL,
+      mode: VodProxyMode,
+      isPlaylist: boolean
+    ) => string;
+  }
 ): string {
-  const cleaned = stripM3u8Ads(text, baseUrl.toString()).content;
   const manifestOnly = options?.manifestOnly === true;
   const reqIsHttps = (options?.reqOrigin || "").startsWith("https:");
   let nextUriIsPlaylist = false;
+
+  const formatProxyPath = (
+    abs: URL,
+    mode: VodProxyMode,
+    isPlaylist: boolean
+  ): string => {
+    if (options?.onProxyTarget) {
+      return options.onProxyTarget(abs, mode, isPlaylist);
+    }
+    const encoded = encodeURIComponent(abs.toString());
+    if (mode === "full") {
+      return `/api/vod/proxy?mode=full&url=${encoded}`;
+    }
+    return isPlaylist
+      ? `/api/vod/proxy?mode=manifest&url=${encoded}`
+      : `/api/vod/proxy?url=${encoded}`;
+  };
 
   const rewriteUri = (rawUri: string, forcePlaylist: boolean): string | null => {
     try {
@@ -309,15 +338,14 @@ export function rewriteM3u8Playlist(
         /\.m3u8(\?|$)/i.test(abs.pathname) ||
         /\.m3u8(\?|$)/i.test(absStr);
       if (!manifestOnly) {
-        return looksLikePlaylist
-          ? `/api/vod/proxy?mode=full&url=${encodeURIComponent(absStr)}`
-          : `/api/vod/proxy?url=${encodeURIComponent(absStr)}`;
+        const mode: VodProxyMode = looksLikePlaylist ? "full" : "manifest";
+        return formatProxyPath(abs, mode, looksLikePlaylist);
       }
       if (looksLikePlaylist) {
-        return `/api/vod/proxy?mode=manifest&url=${encodeURIComponent(absStr)}`;
+        return formatProxyPath(abs, "manifest", true);
       }
       if (abs.protocol === "http:" && reqIsHttps) {
-        return `/api/vod/proxy?url=${encodeURIComponent(absStr)}`;
+        return formatProxyPath(abs, "manifest", false);
       }
       return absStr;
     } catch {
@@ -325,7 +353,7 @@ export function rewriteM3u8Playlist(
     }
   };
 
-  return cleaned
+  return cleanedText
     .split(/\r?\n/)
     .map((line) => {
       const trimmed = line.trim();
@@ -347,6 +375,94 @@ export function rewriteM3u8Playlist(
       return rewritten !== null ? rewritten : line;
     })
     .join("\n");
+}
+
+export function rewriteM3u8Playlist(
+  text: string,
+  baseUrl: URL,
+  options?: {
+    manifestOnly?: boolean;
+    reqOrigin?: string;
+    signRewrittenPath?: (
+      absUrl: URL,
+      mode: VodProxyMode,
+      isPlaylist?: boolean
+    ) => string;
+  }
+): string {
+  const cleaned = stripM3u8Ads(text, baseUrl.toString()).content;
+  return rewriteM3u8Lines(cleaned, baseUrl, {
+    manifestOnly: options?.manifestOnly,
+    reqOrigin: options?.reqOrigin,
+    onProxyTarget: options?.signRewrittenPath
+      ? (abs, mode, isPlaylist) =>
+          options.signRewrittenPath!(abs, mode, isPlaylist)
+      : undefined,
+  });
+}
+
+export async function rewriteAndSignM3u8Playlist(
+  text: string,
+  baseUrl: URL,
+  options?: {
+    manifestOnly?: boolean;
+    reqOrigin?: string;
+    signingSecret?: string;
+  }
+): Promise<string> {
+  const secret = options?.signingSecret?.trim() || "";
+  if (!secret) {
+    return rewriteM3u8Playlist(text, baseUrl, {
+      manifestOnly: options?.manifestOnly,
+      reqOrigin: options?.reqOrigin,
+    });
+  }
+
+  const signer = await createVodProxySigner(secret);
+  const cleaned = stripM3u8Ads(text, baseUrl.toString()).content;
+  if (!signer) {
+    return rewriteM3u8Lines(cleaned, baseUrl, {
+      manifestOnly: options?.manifestOnly,
+      reqOrigin: options?.reqOrigin,
+    });
+  }
+
+  const uniqueTargets = new Map<
+    string,
+    { prefix: string; mode: VodProxyMode }
+  >();
+  rewriteM3u8Lines(cleaned, baseUrl, {
+    manifestOnly: options?.manifestOnly,
+    reqOrigin: options?.reqOrigin,
+    onProxyTarget: (abs, mode) => {
+      const prefix = getVodProxyDirPrefix(abs);
+      uniqueTargets.set(`${mode}\n${prefix}`, { prefix, mode });
+      return "";
+    },
+  });
+
+  const sigMap = new Map<string, string>();
+  for (const [key, item] of uniqueTargets) {
+    sigMap.set(key, await signer.signPrefixToken(item.prefix, item.mode));
+  }
+
+  return rewriteM3u8Lines(cleaned, baseUrl, {
+    manifestOnly: options?.manifestOnly,
+    reqOrigin: options?.reqOrigin,
+    onProxyTarget: (abs, mode, isPlaylist) => {
+      const prefix = getVodProxyDirPrefix(abs);
+      const sig = sigMap.get(`${mode}\n${prefix}`) || "";
+      const modeParam =
+        mode === "full"
+          ? "mode=full&"
+          : isPlaylist
+          ? "mode=manifest&"
+          : "";
+      return `/api/vod/proxy?${modeParam}url=${encodeURIComponent(
+        abs.toString()
+      )}&exp=${signer.exp}&p=${encodeURIComponent(prefix)}&sig=${sig}`;
+    },
+  });
 }
 
 function isImmutableMediaSegmentPath(pathLower: string): boolean {
@@ -437,6 +553,7 @@ export interface VodProxyRequestOptions {
   timeoutMs?: number;
   mode?: "full" | "manifest";
   manifestOnlyEnforced?: boolean;
+  signingSecret?: string;
 }
 
 export async function handleVodProxyRequest(
@@ -518,9 +635,10 @@ export async function handleVodProxyRequest(
         });
       }
 
-      const rewritten = rewriteM3u8Playlist(text, finalUrl, {
+      const rewritten = await rewriteAndSignM3u8Playlist(text, finalUrl, {
         manifestOnly: effectiveMode === "manifest",
         reqOrigin: opts.reqOrigin,
+        signingSecret: opts.signingSecret,
       });
       return new Response(rewritten, {
         status: 200,
@@ -542,9 +660,10 @@ export async function handleVodProxyRequest(
       }
       const decoded = new TextDecoder("utf-8", { fatal: false }).decode(buf);
       if (startsWithExtM3u(decoded)) {
-        const rewritten = rewriteM3u8Playlist(decoded, finalUrl, {
+        const rewritten = await rewriteAndSignM3u8Playlist(decoded, finalUrl, {
           manifestOnly: effectiveMode === "manifest",
           reqOrigin: opts.reqOrigin,
+          signingSecret: opts.signingSecret,
         });
         return new Response(rewritten, {
           status: 200,

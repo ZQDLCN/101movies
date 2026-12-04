@@ -24,7 +24,14 @@ import {
   handlePairSyncCode,
   handleUpdateSyncState,
 } from "./functions/_shared/syncService";
-import { handleVodProxyRequest } from "./functions/_shared/vodProxy";
+import {
+  handleVodProxyRequest,
+  validateProxyTargetUrl,
+} from "./functions/_shared/vodProxy";
+import {
+  createVodProxySigner,
+  getVodProxySigningSecret,
+} from "./functions/_shared/vodProxySign";
 import {
   configureVodSitesFromEnv,
   resolveStreamsForMedia,
@@ -381,8 +388,27 @@ async function startServer() {
     const proto = req.protocol || "http";
     const host = req.get("host") || `localhost:${PORT}`;
     const reqOrigin = `${proto}://${host}`;
-    const targetUrl = typeof req.query.url === "string" ? req.query.url : "";
+    const targetUrl =
+      typeof req.query.url === "string" ? req.query.url.trim() : "";
     const mode = req.query.mode === "full" ? "full" : "manifest";
+    const signingSecret = getVodProxySigningSecret(process.env);
+
+    if (req.query.sign === "1") {
+      const validation = validateProxyTargetUrl(targetUrl);
+      if ("reason" in validation) {
+        return res
+          .status(400)
+          .set("Cache-Control", "no-store")
+          .json({ error: validation.reason });
+      }
+      const signer = await createVodProxySigner(signingSecret);
+      const signedUrl = signer
+        ? await signer.signExactUrl(targetUrl, mode)
+        : `/api/vod/proxy?mode=${mode}&url=${encodeURIComponent(targetUrl)}`;
+      return res
+        .set("Cache-Control", "no-store")
+        .json({ url: signedUrl, exp: signer?.exp ?? 0 });
+    }
 
     const proxyRes = await handleVodProxyRequest({
       targetUrl,
@@ -390,6 +416,7 @@ async function startServer() {
       rangeHeader: req.get("range") || null,
       timeoutMs: 12000,
       mode,
+      signingSecret,
     });
 
     res.status(proxyRes.status);
