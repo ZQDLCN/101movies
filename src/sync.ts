@@ -297,7 +297,10 @@ function localizeServerSyncError(rawError: unknown, fallback: string): string {
   if (normalized === "Sync session not found.") {
     return "同步会话不存在或已过期。";
   }
-  if (normalized === "Please enter a 4-digit pairing code.") {
+  if (
+    normalized === "Please enter a valid 4-digit code." ||
+    normalized === "Please enter a 4-digit pairing code."
+  ) {
     return t("sync.errFourDigits");
   }
   return rawError;

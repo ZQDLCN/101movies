@@ -1522,9 +1522,14 @@ export function mount(
       renderedHeroKey = "";
       currentPlayedUrl = nextPlayedKey;
 
-      const videoWrap = document.createElement("div");
-      videoWrap.className = "player-video-wrap";
-      stageEl.replaceChildren(videoWrap);
+      const existingWrap = stageEl.querySelector<HTMLElement>(
+        ":scope > .player-video-wrap"
+      );
+      const videoWrap = existingWrap || document.createElement("div");
+      if (!existingWrap) {
+        videoWrap.className = "player-video-wrap";
+        stageEl.replaceChildren(videoWrap);
+      }
 
       hlsController = createHlsPlayer(videoWrap, {
         src: derived.activeStreamUrl,
@@ -1798,6 +1803,7 @@ export function mount(
         overview: details.overview,
         en_title: details.en_title,
         zh_title: details.zh_title,
+        is_chinese_origin: details.is_chinese_origin,
       });
       renderWatchLaterBtn(saved);
     });

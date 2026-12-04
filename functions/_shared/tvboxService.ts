@@ -77,6 +77,50 @@ function buildYearQualifiedQuery(
   return `${primaryQuery}${releaseYear}`;
 }
 
+async function fetchRawVodListCached(
+  siteUrl: string,
+  keyword: string,
+  useVideoList: boolean,
+  timeoutMs: number,
+  rawVodListCache?: Map<string, Promise<any | null>>,
+  budgetTracker?: { used: number; max: number }
+): Promise<any | null> {
+  const sep = siteUrl.includes("?") ? "&" : "?";
+  const ac = useVideoList ? "videolist" : "list";
+  const searchUrl = `${siteUrl}${sep}ac=${ac}&wd=${encodeURIComponent(keyword)}`;
+  const cacheKey = `${siteUrl}|${ac}|${keyword}`;
+
+  const existing = rawVodListCache?.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  if (budgetTracker && !consumeBudget(budgetTracker)) {
+    return { __budgetExhausted: true };
+  }
+
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(searchUrl, {
+        headers: {
+          "User-Agent": "okhttp/4.12.0",
+          Accept: "application/json, text/plain, */*",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return null;
+      const data: any = await res.json();
+      if (!data || typeof data !== "object") return null;
+      return data;
+    } catch {
+      return null;
+    }
+  })();
+
+  rawVodListCache?.set(cacheKey, reqPromise);
+  return reqPromise;
+}
+
 async function probeVodSiteForMedia(
   siteUrl: string,
   keyword: string,
@@ -85,24 +129,21 @@ async function probeVodSiteForMedia(
   mediaType: "movie" | "tv" = "movie",
   useVideoList = true,
   timeoutMs = 3200,
-  isAnimation?: boolean
+  isAnimation?: boolean,
+  rawVodListCache?: Map<string, Promise<any | null>>,
+  budgetTracker?: { used: number; max: number }
 ): Promise<ProbeResult> {
-  const sep = siteUrl.includes("?") ? "&" : "?";
-  const ac = useVideoList ? "videolist" : "list";
-  const searchUrl = `${siteUrl}${sep}ac=${ac}&wd=${encodeURIComponent(keyword)}`;
-
   try {
-    const res = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "okhttp/4.12.0",
-        Accept: "application/json, text/plain, */*",
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-    if (!res.ok) return "error";
-    const data: any = await res.json();
+    const data: any = await fetchRawVodListCached(
+      siteUrl,
+      keyword,
+      useVideoList,
+      timeoutMs,
+      rawVodListCache,
+      budgetTracker
+    );
     if (!data || typeof data !== "object") return "error";
+    if (data.__budgetExhausted) return "error";
     const list = Array.isArray(data?.list) ? data.list : [];
     if (list.length === 0) return "miss";
 
@@ -185,6 +226,7 @@ interface ProbeContext {
   availKey: string;
   primaryZhTitle?: string;
   primaryQuery: string;
+  altProbeQuery?: string;
   preparedTargets: PreparedTargetTitle[];
   releaseYear: string;
   isAnimation?: boolean;
@@ -322,14 +364,20 @@ async function prepareProbeContext(
 
         for (const t of allZhTitles) {
           if (!primaryZhTitle) primaryZhTitle = toSimplifiedChinese(t);
-          const { variants, probeKeyword } = generateZhTitleVariants(t, type);
+          const zhInput =
+            type === "tv" ? parseSeasonInfo(t).baseTitle || t : t;
+          const { variants, probeKeyword } = generateZhTitleVariants(zhInput, type);
           if (!probeQuery) probeQuery = probeKeyword;
           for (const v of variants) addTitle(v);
         }
       }
     } catch {}
   } else if (primaryZhTitle) {
-    const { variants, probeKeyword } = generateZhTitleVariants(primaryZhTitle, type);
+    const zhInput =
+      type === "tv"
+        ? parseSeasonInfo(primaryZhTitle).baseTitle || primaryZhTitle
+        : primaryZhTitle;
+    const { variants, probeKeyword } = generateZhTitleVariants(zhInput, type);
     probeQuery = probeKeyword;
     for (const v of variants) {
       addTitle(v);
@@ -344,9 +392,17 @@ async function prepareProbeContext(
   if (candidateTitles.length === 0) return null;
 
   const releaseYear = (item.release_date || item.first_air_date || "").slice(0, 4);
-  const cleanZh = primaryZhTitle ? primaryZhTitle.split(/[:：\s]/)[0].trim() : "";
   const primaryQuery =
-    probeQuery || cleanZh || item.title || item.name || candidateTitles[0];
+    probeQuery || primaryZhTitle || item.title || item.name || candidateTitles[0];
+  let altProbeQuery: string | undefined;
+  if (primaryZhTitle) {
+    const colonLeft = primaryZhTitle.split(/[:：]/)[0].trim();
+    if (colonLeft && colonLeft.length >= 2 && colonLeft !== primaryQuery) {
+      altProbeQuery = colonLeft;
+    } else if (primaryZhTitle !== primaryQuery) {
+      altProbeQuery = primaryZhTitle;
+    }
+  }
 
   return {
     idx,
@@ -355,6 +411,7 @@ async function prepareProbeContext(
     availKey,
     primaryZhTitle,
     primaryQuery,
+    altProbeQuery,
     preparedTargets: prepareTargetTitles(candidateTitles, type),
     releaseYear,
     isAnimation,
@@ -510,6 +567,7 @@ export async function filterItemsByServerAvailability(
       )
     : preparedContexts.length;
 
+  const rawVodListCache = new Map<string, Promise<any | null>>();
   let pass1Errors = 0;
   let pass1VerifiedCount = 0;
   let pass1BailOut = false;
@@ -531,7 +589,6 @@ export async function filterItemsByServerAvailability(
           const pos = pass1Cursor++;
           if (pos >= pass1Limit) break;
           const ctx = preparedContexts[pos];
-          if (!consumeBudget(budgetTracker)) break;
           pass1AttemptedIndices.add(ctx.idx);
 
           const outcome = await probeVodSiteForMedia(
@@ -542,7 +599,9 @@ export async function filterItemsByServerAvailability(
             ctx.type,
             true,
             3200,
-            ctx.isAnimation
+            ctx.isAnimation,
+            rawVodListCache,
+            budgetTracker
           );
           if (outcome === "hit") {
             pass1VerifiedCount++;
@@ -612,10 +671,11 @@ export async function filterItemsByServerAvailability(
           const pos = pass2Cursor++;
           if (pos >= pass1Misses.length) break;
           const { ctx, pass1VerifiedMiss, pass1Truncated } = pass1Misses[pos];
-          if (!consumeBudget(budgetTracker)) break;
 
           const pass2Query = pass1Truncated
             ? buildYearQualifiedQuery(ctx.primaryQuery, ctx.releaseYear)
+            : pass1VerifiedMiss && ctx.altProbeQuery
+            ? ctx.altProbeQuery
             : ctx.primaryQuery;
 
           const outcome = await probeVodSiteForMedia(
@@ -626,7 +686,9 @@ export async function filterItemsByServerAvailability(
             ctx.type,
             true,
             3200,
-            ctx.isAnimation
+            ctx.isAnimation,
+            rawVodListCache,
+            budgetTracker
           );
           if (outcome === "hit") {
             pass2VerifiedCount++;

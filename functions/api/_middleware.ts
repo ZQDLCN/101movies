@@ -13,19 +13,23 @@ const REVALIDATION_LOCK_TTL_MS = 20_000;
 const inflightRevalidations = new Map<string, number>();
 
 function normalizeCacheKeyUrl(url: URL): string {
-  const normalized = new URL(url.origin + url.pathname);
-  normalized.searchParams.set("__ecv", EDGE_CACHE_VERSION);
-  const sortedParams = Array.from(url.searchParams.entries()).sort((a, b) =>
-    a[0] === b[0]
-      ? a[1] < b[1]
-        ? -1
-        : a[1] > b[1]
-        ? 1
-        : 0
-      : a[0] < b[0]
-      ? -1
-      : 1
+  const normalized = new URL(
+    `https://api-cache.101movies.internal${url.pathname}`
   );
+  normalized.searchParams.set("__ecv", EDGE_CACHE_VERSION);
+  const sortedParams = Array.from(url.searchParams.entries())
+    .filter(([k]) => k !== "_r")
+    .sort((a, b) =>
+      a[0] === b[0]
+        ? a[1] < b[1]
+          ? -1
+          : a[1] > b[1]
+          ? 1
+          : 0
+        : a[0] < b[0]
+        ? -1
+        : 1
+    );
   for (const [k, v] of sortedParams) {
     normalized.searchParams.append(k, v);
   }
@@ -140,13 +144,14 @@ export const onRequest: PagesFunction = async (context) => {
     !isOg &&
     !url.pathname.includes("/sync/");
 
+  const bypassCacheRead = url.searchParams.has("_r");
   const cache = typeof caches !== "undefined" ? (caches as any).default : null;
   const cacheUrl = isCacheableApiGet ? normalizeCacheKeyUrl(url) : "";
   const cacheKey = isCacheableApiGet
     ? new Request(cacheUrl, { method: "GET" })
     : null;
 
-  if (cache && cacheKey) {
+  if (cache && cacheKey && !bypassCacheRead) {
     try {
       const cached: Response | undefined = await cache.match(cacheKey);
       if (cached) {

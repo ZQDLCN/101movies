@@ -282,6 +282,7 @@ export function createHlsPlayer(
   let useBackupManifest = false;
   let useBackupProxy = false;
   let useDirectNativeHls = false;
+  let triedDirectCors = false;
   let triedFullProxy = useProxy;
   let triedBackupManifest = false;
   let triedBackupProxy = false;
@@ -505,6 +506,18 @@ export function createHlsPlayer(
       },
       onTaintedSource: () => {
         if (destroyed) return;
+        if (
+          !triedDirectCors &&
+          !useProxy &&
+          !isHttpOnHttps &&
+          !alreadyProxied
+        ) {
+          triedDirectCors = true;
+          pendingSeek = video.currentTime || pendingSeek;
+          video.crossOrigin = "anonymous";
+          void startPlayback();
+          return;
+        }
         if (isManifestOnlyBackupActive()) {
           disableUpscale();
           return;

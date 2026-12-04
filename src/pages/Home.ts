@@ -140,6 +140,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     rightAriaLabel: t("common.scrollCatsRight"),
     onSelect: (id) => {
       if (mediaType === "movie") {
+        if (movieCategory === id && !errorMovies) return;
         movieCategory = id;
         try {
           sessionStorage.setItem("home_movie_category", id);
@@ -148,6 +149,7 @@ export function mount(container: HTMLElement): ViewCleanup {
         categoryTrack.setActive(id, true);
         loadMovies(id);
       } else {
+        if (tvCategory === id && !errorTV) return;
         tvCategory = id;
         try {
           sessionStorage.setItem("home_tv_category", id);

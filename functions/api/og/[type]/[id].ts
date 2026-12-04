@@ -4,33 +4,28 @@ import { fetchOgMediaMetadata, getTmdbKey } from "../../../_shared/tmdb";
 
 const OG_IMAGE_CACHE_TTL = 86400 * 7;
 
-let fontBuffersPromise: Promise<Uint8Array[]> | null = null;
+let cachedFontBuffers: Uint8Array[] | null = null;
 
 async function loadWorkerFonts(
   context: EventContext<any, any, any>,
   origin: string
 ): Promise<Uint8Array[]> {
-  if (fontBuffersPromise) return fontBuffersPromise;
+  if (cachedFontBuffers) return cachedFontBuffers;
 
-  fontBuffersPromise = (async () => {
-    const assets = context.env?.ASSETS as { fetch?: typeof fetch } | undefined;
-    const url = new URL("/fonts/Poppins-Bold.ttf", origin).toString();
-    const boldRes =
-      assets && typeof assets.fetch === "function"
-        ? await assets.fetch(url)
-        : await fetch(url);
-    if (!boldRes.ok) {
-      throw new Error("Failed to load bundled OG font from ASSETS");
-    }
+  const assets = context.env?.ASSETS as { fetch?: typeof fetch } | undefined;
+  const url = new URL("/fonts/Poppins-Bold.ttf", origin).toString();
+  const boldRes =
+    assets && typeof assets.fetch === "function"
+      ? await assets.fetch(url)
+      : await fetch(url);
+  if (!boldRes.ok) {
+    throw new Error("Failed to load bundled OG font from ASSETS");
+  }
 
-    const boldBuf = await boldRes.arrayBuffer();
-    return [new Uint8Array(boldBuf)];
-  })().catch((err) => {
-    fontBuffersPromise = null;
-    throw err;
-  });
-
-  return fontBuffersPromise;
+  const boldBuf = await boldRes.arrayBuffer();
+  const buffers = [new Uint8Array(boldBuf)];
+  cachedFontBuffers = buffers;
+  return buffers;
 }
 
 export const onRequestGet: PagesFunction = async (context) => {

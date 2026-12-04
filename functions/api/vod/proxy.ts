@@ -1,6 +1,7 @@
 import {
   buildForbiddenResponse,
   evaluateSameOriginGuard,
+  isBackupOrPreviewHost,
 } from "../../_shared/apiGuard";
 import { handleVodProxyRequest } from "../../_shared/vodProxy";
 
@@ -16,5 +17,6 @@ export const onRequestGet: PagesFunction = async (context) => {
     allowedCorsOrigin: guard.corsOrigin,
     rangeHeader: context.request.headers.get("Range"),
     mode: reqUrl.searchParams.get("mode") === "full" ? "full" : "manifest",
+    manifestOnlyEnforced: isBackupOrPreviewHost(reqUrl),
   });
 };

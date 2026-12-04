@@ -37,6 +37,9 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   let pairing = false;
   let pairError = "";
   let confirmingStop = false;
+  let codeExpired = false;
+  let autoRenewCount = 0;
+  const MAX_AUTO_RENEWALS = 2;
   let codeFetchAc: AbortController | null = null;
 
   const backdrop = document.createElement("div");
@@ -104,9 +107,15 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   codeBox.className = "sync-code-display tabular-nums";
   codeBox.setAttribute("aria-live", "polite");
 
+  const codeRefreshBtn = document.createElement("button");
+  codeRefreshBtn.type = "button";
+  codeRefreshBtn.className = "sync-choice-btn";
+  codeRefreshBtn.hidden = true;
+  codeRefreshBtn.innerHTML = `<span class="sync-action-btn-inner">${t("sync.refreshCode")}</span>`;
+
   const codeHint = document.createElement("p");
   codeHint.className = "sync-hint";
-  codeSection.append(codeTopRow, codeBox, codeHint);
+  codeSection.append(codeTopRow, codeBox, codeRefreshBtn, codeHint);
 
   const divider = document.createElement("div");
   divider.className = "sync-divider";
@@ -212,6 +221,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       countdownEl.textContent = t("sync.generating");
       codeBox.textContent = "----";
       codeBox.classList.add("is-loading");
+      codeRefreshBtn.hidden = true;
       codeHint.textContent = "";
       codeHint.classList.remove("is-error");
       return;
@@ -221,11 +231,22 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     if (codeError) {
       countdownEl.textContent = "";
       codeBox.textContent = "----";
+      codeRefreshBtn.hidden = false;
       codeHint.textContent = codeError;
       codeHint.classList.add("is-error");
       return;
     }
 
+    if (codeExpired) {
+      countdownEl.textContent = t("sync.codeExpired");
+      codeBox.textContent = "----";
+      codeRefreshBtn.hidden = false;
+      codeHint.textContent = synced ? t("sync.hintSynced") : t("sync.hintUnpaired");
+      codeHint.classList.remove("is-error");
+      return;
+    }
+
+    codeRefreshBtn.hidden = true;
     codeBox.textContent = code;
     countdownEl.textContent = t("sync.expiresIn", {
       time: formatCountdown(expiresAt),
@@ -290,6 +311,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     codeFetchAc = reqAc;
 
     loadingCode = true;
+    codeExpired = false;
     codeError = "";
     updateCountdownAndCode();
 
@@ -300,6 +322,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       pendingGroupId = res.groupId;
       expiresAt = res.expiresAt;
       loadingCode = false;
+      codeExpired = false;
       codeError = "";
       renderMode();
     } catch (err: any) {
@@ -392,6 +415,15 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     { signal }
   );
 
+  codeRefreshBtn.addEventListener(
+    "click",
+    () => {
+      autoRenewCount = 0;
+      void fetchFreshCode(true);
+    },
+    { signal }
+  );
+
   clearDisconnectBtn.addEventListener(
     "click",
     () => {
@@ -436,10 +468,18 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   );
 
   const countdownTimer = window.setInterval(() => {
-    if (signal.aborted || loadingCode || codeError || !expiresAt) return;
+    if (signal.aborted || loadingCode || codeError || codeExpired || !expiresAt) {
+      return;
+    }
     if (Date.now() >= expiresAt) {
       clearCachedActiveSyncCode();
-      void fetchFreshCode(true);
+      if (autoRenewCount < MAX_AUTO_RENEWALS) {
+        autoRenewCount++;
+        void fetchFreshCode(true);
+      } else {
+        codeExpired = true;
+        updateCountdownAndCode();
+      }
       return;
     }
     countdownEl.textContent = t("sync.expiresIn", {
@@ -451,8 +491,10 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     if (
       signal.aborted ||
       synced ||
+      codeExpired ||
       !pendingGroupId ||
       pairing ||
+      isSyncPaused() ||
       document.visibilityState === "hidden"
     ) {
       return;

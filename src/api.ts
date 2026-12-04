@@ -1,4 +1,5 @@
 import { isZh } from "./i18n";
+import { toSimplifiedChinese } from "./zhSimp";
 import {
   DanmakuResponse,
   MediaItem,
@@ -24,6 +25,12 @@ const VOD_API_VERSION =
   typeof __VOD_API_VERSION__ === "string" && __VOD_API_VERSION__
     ? __VOD_API_VERSION__
     : "15";
+
+declare const __TMDB_DETAILS_VERSION__: string | undefined;
+const TMDB_DETAILS_VERSION =
+  typeof __TMDB_DETAILS_VERSION__ === "string" && __TMDB_DETAILS_VERSION__
+    ? __TMDB_DETAILS_VERSION__
+    : "8";
 
 const API_LS_PREFIX = "api_cache_v7:";
 const API_SS_PREFIX = "api_search_v7:";
@@ -128,8 +135,7 @@ export function isBackupApiActive(): boolean {
 }
 
 export function isManifestOnlyBackupActive(): boolean {
-  if (!isBackupApiActive()) return false;
-  return /\.vercel\.app$/i.test(getBackupApiOrigin());
+  return isBackupApiActive();
 }
 
 export function activateBackupApi(ttlMs = BACKUP_FAILOVER_TTL_MS): boolean {
@@ -176,16 +182,12 @@ export function deactivateBackupApi(): void {
 
 export function getBackupVodProxyUrl(
   targetUrl: string,
-  mode: "full" | "manifest" = "manifest"
+  _mode: "full" | "manifest" = "manifest"
 ): string | null {
   if (isLocalhost()) return null;
   const backupOrigin = getBackupApiOrigin();
   if (!backupOrigin) return null;
-  const effectiveMode =
-    mode === "full" && !/\.vercel\.app$/i.test(backupOrigin)
-      ? "full"
-      : "manifest";
-  return `${backupOrigin}/api/vod/proxy?mode=${effectiveMode}&url=${encodeURIComponent(
+  return `${backupOrigin}/api/vod/proxy?mode=manifest&url=${encodeURIComponent(
     targetUrl
   )}`;
 }
@@ -311,6 +313,8 @@ function writePersistentCache<T>(
 }
 
 let localTmdbConfigured: boolean | null = null;
+const TRANSIENT_BACKUP_FAILOVER_TTL_MS = 5 * 60 * 1000;
+let consecutiveTransientPrimaryFailures = 0;
 
 function getDefaultPrimaryTimeoutMs(path: string): number {
   if (typeof window !== "undefined") {
@@ -324,9 +328,21 @@ function getDefaultPrimaryTimeoutMs(path: string): number {
   return TMDB_PRIMARY_TIMEOUT_MS;
 }
 
-export function isQuotaOrFailOpenResponse(res: Response): boolean {
+export function isHardQuotaOrFailOpenResponse(res: Response): boolean {
+  if (res.status === 429) {
+    return true;
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  const isJson = ct.includes("json");
+  // Legitimate API Functions return JSON; non-JSON indicates fail_open SPA fallback, 405 on POST, or Cloudflare error HTML
+  if (!isJson && (res.ok || res.status === 404 || res.status === 405)) {
+    return true;
+  }
+  return false;
+}
+
+export function isTransientFailoverResponse(res: Response): boolean {
   if (
-    res.status === 429 ||
     res.status === 502 ||
     res.status === 503 ||
     res.status === 504 ||
@@ -335,15 +351,22 @@ export function isQuotaOrFailOpenResponse(res: Response): boolean {
     return true;
   }
   const ct = (res.headers.get("content-type") || "").toLowerCase();
-  const isJson = ct.includes("json");
-  // Legitimate API Functions return JSON; non-JSON indicates fail_open SPA fallback, 405 on POST, or Cloudflare error HTML
-  if (
-    !isJson &&
-    (res.ok || res.status === 404 || res.status === 405 || res.status >= 500)
-  ) {
-    return true;
+  return !ct.includes("json") && res.status >= 500;
+}
+
+export function isQuotaOrFailOpenResponse(res: Response): boolean {
+  return isHardQuotaOrFailOpenResponse(res) || isTransientFailoverResponse(res);
+}
+
+function recordTransientPrimaryFailure(activateGlobal: boolean): void {
+  consecutiveTransientPrimaryFailures++;
+  if (activateGlobal && consecutiveTransientPrimaryFailures >= 2) {
+    activateBackupApi(TRANSIENT_BACKUP_FAILOVER_TTL_MS);
   }
-  return false;
+}
+
+function resetTransientPrimaryFailures(): void {
+  consecutiveTransientPrimaryFailures = 0;
 }
 
 async function fetchWithTimeout(
@@ -546,6 +569,7 @@ async function fetchJsonWithLocalFallback<T>(
         );
         if (probeRes.ok && !isQuotaOrFailOpenResponse(probeRes)) {
           const probeData = (await probeRes.json()) as T;
+          resetTransientPrimaryFailures();
           deactivateBackupApi();
           return probeData;
         }
@@ -579,15 +603,13 @@ async function fetchJsonWithLocalFallback<T>(
         signal,
         BACKUP_FETCH_TIMEOUT_MS
       );
-      if (activateGlobalOnTransientError) {
-        activateBackupApi();
-      }
+      recordTransientPrimaryFailure(activateGlobalOnTransientError);
       return backupData;
     }
     throw err;
   }
 
-  if (!isLocalhost() && isQuotaOrFailOpenResponse(res)) {
+  if (!isLocalhost() && isHardQuotaOrFailOpenResponse(res)) {
     if (allowBackupFailover && backupOrigin) {
       const backupData = await fetchJsonFromOrigin<T>(
         `${backupOrigin}${path}`,
@@ -595,6 +617,22 @@ async function fetchJsonWithLocalFallback<T>(
         BACKUP_FETCH_TIMEOUT_MS
       );
       activateBackupApi();
+      return backupData;
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    throw new Error("Non-JSON API response");
+  }
+
+  if (!isLocalhost() && isTransientFailoverResponse(res)) {
+    if (allowBackupFailover && backupOrigin) {
+      const backupData = await fetchJsonFromOrigin<T>(
+        `${backupOrigin}${path}`,
+        signal,
+        BACKUP_FETCH_TIMEOUT_MS
+      );
+      recordTransientPrimaryFailure(activateGlobalOnTransientError);
       return backupData;
     }
     if (!res.ok) {
@@ -621,6 +659,7 @@ async function fetchJsonWithLocalFallback<T>(
   let data: any;
   try {
     data = await res.json();
+    resetTransientPrimaryFailures();
   } catch (err) {
     if (
       allowBackupFailover &&
@@ -633,7 +672,7 @@ async function fetchJsonWithLocalFallback<T>(
         signal,
         BACKUP_FETCH_TIMEOUT_MS
       );
-      activateBackupApi();
+      recordTransientPrimaryFailure(activateGlobalOnTransientError);
       return backupData;
     }
     throw err;
@@ -875,12 +914,21 @@ function buildRankingsPath(
   return `/api/tmdb/discover/${type}?year=${year}${genreQuery}&v=7`;
 }
 
+function normalizeSearchQuery(query: string): {
+  cleaned: string;
+  cacheKey: string;
+} {
+  const cleaned = query.trim().replace(/\s+/g, " ");
+  const cacheKey = toSimplifiedChinese(cleaned).toLowerCase();
+  return { cleaned, cacheKey };
+}
+
 function buildSearchPath(trimmedQuery: string): string {
   return `/api/tmdb/search?q=${encodeURIComponent(trimmedQuery)}&v=9`;
 }
 
 function buildDetailsPath(type: "movie" | "tv", id: string): string {
-  return `/api/tmdb/${type}/${encodeURIComponent(id)}?v=8`;
+  return `/api/tmdb/${type}/${encodeURIComponent(id)}?v=${TMDB_DETAILS_VERSION}`;
 }
 
 export const api = {
@@ -931,16 +979,16 @@ export const api = {
     return undefined;
   },
   getCachedSearch(query: string): MediaItem[] | undefined {
-    const trimmed = query.trim();
-    if (!trimmed) return undefined;
-    const ram = searchCache.get(trimmed);
+    const { cacheKey } = normalizeSearchQuery(query);
+    if (!cacheKey) return undefined;
+    const ram = searchCache.get(cacheKey);
     if (ram) return ram;
     const disk = readPersistentCache<MediaItem[]>(
       "session",
-      buildSearchPath(trimmed)
+      buildSearchPath(cacheKey)
     );
     if (disk && disk.length > 0) {
-      setBoundedCache(searchCache, trimmed, disk, 60);
+      setBoundedCache(searchCache, cacheKey, disk, 60);
       return disk;
     }
     return undefined;
@@ -1057,12 +1105,12 @@ export const api = {
   },
 
   async search(query: string, signal?: AbortSignal): Promise<MediaItem[]> {
-    const trimmed = query.trim();
-    if (!trimmed) return [];
-    const cached = this.getCachedSearch(trimmed);
+    const { cleaned, cacheKey } = normalizeSearchQuery(query);
+    if (!cleaned) return [];
+    const cached = this.getCachedSearch(cleaned);
     if (cached) return cached;
 
-    const apiPath = buildSearchPath(trimmed);
+    const apiPath = buildSearchPath(cleaned);
     const data = await fetchJsonWithLocalFallback<any>(
       apiPath,
       (d) => Array.isArray(d?.results) && d.results.length > 0,
@@ -1070,8 +1118,8 @@ export const api = {
     );
     const items: MediaItem[] = data.results || [];
     if (items.length > 0) {
-      setBoundedCache(searchCache, trimmed, items, 60);
-      writePersistentCache("session", apiPath, items, SEARCH_TTL_MS);
+      setBoundedCache(searchCache, cacheKey, items, 60);
+      writePersistentCache("session", buildSearchPath(cacheKey), items, SEARCH_TTL_MS);
     }
     return items;
   },

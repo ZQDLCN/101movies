@@ -4,12 +4,15 @@ import ts from "typescript";
 import { defineConfig, Plugin } from "vite";
 
 const VOD_API_VERSION = "15";
+const TMDB_DETAILS_VERSION = "8";
 
 function vodApiVersionHtmlPlugin(): Plugin {
   return {
     name: "vod-api-version-html",
     transformIndexHtml(html) {
-      return html.replace(/__VOD_API_VERSION__/g, VOD_API_VERSION);
+      return html
+        .replace(/__VOD_API_VERSION__/g, VOD_API_VERSION)
+        .replace(/__TMDB_DETAILS_VERSION__/g, TMDB_DETAILS_VERSION);
     },
   };
 }
@@ -67,6 +70,7 @@ export default defineConfig(() => {
   return {
     define: {
       __VOD_API_VERSION__: JSON.stringify(VOD_API_VERSION),
+      __TMDB_DETAILS_VERSION__: JSON.stringify(TMDB_DETAILS_VERSION),
     },
     plugins: [vodApiVersionHtmlPlugin(), tizenEs5DownlevelPlugin(), tizenClassicBundlePlugin()],
     resolve: {

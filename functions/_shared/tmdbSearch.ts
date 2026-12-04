@@ -12,10 +12,25 @@ import {
   toSimplifiedChinese,
 } from "./tvboxService.js";
 
+export function extractTrailingYear(rawQuery: string): {
+  cleanTitle: string;
+  targetYear?: string;
+} {
+  const trimmed = rawQuery.trim();
+  const match = trimmed.match(/^(.*?)\s*[（(]?((?:19|20)\d{2})[)）]?\s*$/);
+  if (!match) return { cleanTitle: trimmed };
+  const candidateTitle = match[1].replace(/[:：\-\s]+$/, "").trim();
+  if (!candidateTitle || /^\d+$/.test(candidateTitle)) {
+    return { cleanTitle: trimmed };
+  }
+  return { cleanTitle: candidateTitle, targetYear: match[2] };
+}
+
 export function computeSearchRelevance(
   item: any,
   query: string,
-  cleanQuery: string
+  cleanQuery: string,
+  targetYear?: string
 ): number {
   const titles = [
     item.title,
@@ -25,10 +40,10 @@ export function computeSearchRelevance(
     item.original_name,
   ]
     .filter(Boolean)
-    .map((s) => String(s).toLowerCase().trim());
+    .map((s) => toSimplifiedChinese(String(s)).toLowerCase().trim());
 
-  const q = query.toLowerCase().trim();
-  const cleanQ = cleanQuery.toLowerCase().trim();
+  const q = toSimplifiedChinese(query).toLowerCase().trim();
+  const cleanQ = toSimplifiedChinese(cleanQuery).toLowerCase().trim();
   const normQ = q.replace(/[:：\s\-_]/g, "");
   const normCleanQ = cleanQ.replace(/[:：\s\-_]/g, "");
 
@@ -36,7 +51,7 @@ export function computeSearchRelevance(
 
   const hasExactTitle = titles.some((t) => {
     const normT = t.replace(/[:：\s\-_]/g, "");
-    return normT === normQ || normT === normCleanQ;
+    return normT === normQ || (Boolean(normCleanQ) && normT === normCleanQ);
   });
 
   const startsWithQuery = titles.some((t) => {
@@ -67,7 +82,13 @@ export function computeSearchRelevance(
   score += Math.min(Number(item.popularity) || 0, 200) * 1.5;
   score += Math.min(Number(item.vote_count) || 0, 10000) * 0.03;
 
-  const year = Number((item.release_date || item.first_air_date || "").slice(0, 4));
+  const itemYearStr = String(
+    item.release_date || item.first_air_date || ""
+  ).slice(0, 4);
+  if (targetYear && itemYearStr === targetYear) {
+    score += 500;
+  }
+  const year = Number(itemYearStr);
   if (year >= 2000) {
     score += 50;
   }
@@ -79,7 +100,8 @@ async function fetchAndScoreTmdbCandidates(
   fetchConfigs: { url: string; isZh: boolean }[],
   query: string,
   cleanQuery: string,
-  isZhQuery: boolean
+  isZhQuery: boolean,
+  targetYear?: string
 ): Promise<any[]> {
   const responses = await Promise.allSettled<any>(
     fetchConfigs.map((cfg) =>
@@ -148,8 +170,8 @@ async function fetchAndScoreTmdbCandidates(
 
   rawResults.sort(
     (a, b) =>
-      computeSearchRelevance(b, query, cleanQuery) -
-      computeSearchRelevance(a, query, cleanQuery)
+      computeSearchRelevance(b, query, cleanQuery, targetYear) -
+      computeSearchRelevance(a, query, cleanQuery, targetYear)
   );
 
   return rawResults;
@@ -162,8 +184,13 @@ export async function searchTmdbWithVodAvailability(
   if (!query || !apiKey) return [];
 
   const isZhQuery = /[\u4e00-\u9fff]/.test(query);
+  const simpQuery = isZhQuery ? toSimplifiedChinese(query) : query;
   const cleanQuery = query.replace(/[:：]+$/, "").trim();
-  const compactQuery = query.replace(/[:：\s]+/g, "").trim();
+  const { cleanTitle: yearStrippedTitle, targetYear } =
+    extractTrailingYear(cleanQuery);
+  const effectiveCleanQuery =
+    targetYear && yearStrippedTitle ? yearStrippedTitle : cleanQuery;
+  const compactQuery = effectiveCleanQuery.replace(/[:：\s]+/g, "").trim();
 
   const fetchConfigs: { url: string; isZh: boolean }[] = [
     {
@@ -189,22 +216,37 @@ export async function searchTmdbWithVodAvailability(
       url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(query)}&page=3&language=zh-CN&api_key=${apiKey}`,
       isZh: true,
     });
+    if (simpQuery && simpQuery !== query) {
+      fetchConfigs.push({
+        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(simpQuery)}&page=1&language=zh-CN&api_key=${apiKey}`,
+        isZh: true,
+      });
+    }
   }
 
-  if (cleanQuery && cleanQuery !== query) {
+  if (effectiveCleanQuery && effectiveCleanQuery !== query) {
     fetchConfigs.push(
       {
-        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(cleanQuery)}&page=1&api_key=${apiKey}`,
+        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(effectiveCleanQuery)}&page=1&api_key=${apiKey}`,
         isZh: false,
       },
       {
-        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(cleanQuery)}&page=1&language=zh-CN&api_key=${apiKey}`,
+        url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(effectiveCleanQuery)}&page=1&language=zh-CN&api_key=${apiKey}`,
         isZh: true,
       }
     );
   }
 
-  if (compactQuery && compactQuery !== query && compactQuery !== cleanQuery) {
+  const shouldProbeCompact =
+    isZhQuery ||
+    /[:：]/.test(effectiveCleanQuery) ||
+    /[a-z]\s+\d|\d\s+[a-z]/i.test(effectiveCleanQuery);
+  if (
+    shouldProbeCompact &&
+    compactQuery &&
+    compactQuery !== query &&
+    compactQuery !== effectiveCleanQuery
+  ) {
     fetchConfigs.push(
       {
         url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(compactQuery)}&page=1&api_key=${apiKey}`,
@@ -217,12 +259,12 @@ export async function searchTmdbWithVodAvailability(
     );
   }
 
-  const seasonBaseQuery = parseSeasonInfo(query).baseTitle;
+  const seasonBaseQuery = parseSeasonInfo(effectiveCleanQuery).baseTitle;
   if (
     seasonBaseQuery &&
     seasonBaseQuery.length >= 2 &&
     seasonBaseQuery !== query &&
-    seasonBaseQuery !== cleanQuery &&
+    seasonBaseQuery !== effectiveCleanQuery &&
     seasonBaseQuery !== compactQuery
   ) {
     const seasonIsZh = /[\u4e00-\u9fff]/.test(seasonBaseQuery);
@@ -236,9 +278,10 @@ export async function searchTmdbWithVodAvailability(
 
   const rawResults = await fetchAndScoreTmdbCandidates(
     fetchConfigs,
-    query,
-    cleanQuery,
-    isZhQuery
+    simpQuery,
+    effectiveCleanQuery,
+    isZhQuery,
+    targetYear
   );
 
   const releasedCandidates = filterReleasedMedia(rawResults, 1).slice(0, 26);
@@ -252,8 +295,15 @@ export async function searchTmdbWithVodAvailability(
     searchBudget
   );
 
-  if (verified.length === 0 && releasedCandidates.length <= 10) {
-    const fallbackTitles = await resolveFallbackParentTitlesFromVod(query);
+  if (
+    verified.length === 0 &&
+    releasedCandidates.length <= 10 &&
+    searchBudget.used + 3 <= searchBudget.max
+  ) {
+    searchBudget.used += 3;
+    const fallbackTitles = await resolveFallbackParentTitlesFromVod(
+      effectiveCleanQuery
+    );
     if (fallbackTitles.length > 0) {
       const primaryFallback = fallbackTitles[0];
       const fallbackConfigs = fallbackTitles.slice(0, 1).flatMap((ft) => [

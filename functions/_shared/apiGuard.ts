@@ -12,7 +12,7 @@ export function isLocalDevHost(url: URL): boolean {
   return host === "localhost" || host === "127.0.0.1";
 }
 
-function isBackupOrPreviewHost(url: URL): boolean {
+export function isBackupOrPreviewHost(url: URL): boolean {
   return !isLocalDevHost(url) && !PRIMARY_ORIGINS.has(url.origin);
 }
 

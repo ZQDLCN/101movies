@@ -145,7 +145,7 @@
         } else {
           var pm = p.match(/^\/player\/(movie|tv)\/(\d+)$/);
           if (pm) {
-            kick("/api/tmdb/" + pm[1] + "/" + pm[2] + "?v=7");
+            kick("/api/tmdb/" + pm[1] + "/" + pm[2] + "?v=__TMDB_DETAILS_VERSION__");
             kick("/api/vod/resolve?type=" + encodeURIComponent(pm[1]) + "&id=" + encodeURIComponent(pm[2]) + "&v=__VOD_API_VERSION__");
           }
         }

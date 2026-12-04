@@ -319,11 +319,34 @@ function generateFourDigitCode(): string {
 async function dbGetGroup(
   env: SyncEnv,
   groupId: string,
-  useReplica = false
+  useReplica = false,
+  since = 0
 ): Promise<SyncGroupRow | null> {
   const db = resolveSyncDb(env, useReplica);
   if (!db) {
-    return getMemoryStore().groups.get(groupId) || null;
+    const row = getMemoryStore().groups.get(groupId) || null;
+    if (row && since > 0 && row.updated_at <= since) {
+      return {
+        ...row,
+        history_json: "",
+        saved_json: "",
+      };
+    }
+    return row;
+  }
+  if (since > 0) {
+    return db
+      .prepare(
+        `SELECT group_id,
+                CASE WHEN updated_at > ? THEN history_json ELSE NULL END AS history_json,
+                CASE WHEN updated_at > ? THEN saved_json ELSE NULL END AS saved_json,
+                paired,
+                updated_at
+         FROM sync_groups
+         WHERE group_id = ?`
+      )
+      .bind(since, since, groupId)
+      .first<SyncGroupRow>();
   }
   return db
     .prepare(
@@ -664,13 +687,16 @@ export async function handleGetSyncState(
     return { status: 400, body: { ok: false, error: "Missing groupId" } };
   }
 
-  const row = await dbGetGroup(env, groupId, true);
+  const sinceRawNum = sinceRaw ? Number(sinceRaw) : 0;
+  const since =
+    Number.isFinite(sinceRawNum) && sinceRawNum > 0 ? sinceRawNum : 0;
+
+  const row = await dbGetGroup(env, groupId, true, since);
   if (!row) {
     return { status: 404, body: { ok: false, error: "Sync group not found" } };
   }
 
-  const since = sinceRaw ? Number(sinceRaw) : 0;
-  if (Number.isFinite(since) && since > 0 && row.updated_at <= since) {
+  if (since > 0 && row.updated_at <= since) {
     return {
       status: 200,
       body: {
@@ -739,11 +765,32 @@ export async function handleUpdateSyncState(
         : mergeSavedItems(incoming, nextSaved);
   }
 
+  const nextHistoryJson = JSON.stringify(nextHistory);
+  const nextSavedJson = JSON.stringify(nextSaved);
+
+  if (
+    row &&
+    row.history_json === nextHistoryJson &&
+    row.saved_json === nextSavedJson
+  ) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        groupId: row.group_id,
+        paired: Boolean(row.paired),
+        history: nextHistory,
+        saved: nextSaved,
+        updatedAt: row.updated_at,
+      },
+    };
+  }
+
   const now = Date.now();
   const updatedRow: SyncGroupRow = {
     group_id: row ? row.group_id : groupId,
-    history_json: JSON.stringify(nextHistory),
-    saved_json: JSON.stringify(nextSaved),
+    history_json: nextHistoryJson,
+    saved_json: nextSavedJson,
     paired: row ? row.paired : 1,
     updated_at: now,
   };

@@ -35,6 +35,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       : []
     : cachedSearchResults;
   let loading = false;
+  let hasError = false;
   let page = 0;
   let isComposing = false;
 
@@ -147,6 +148,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       query = "";
       results = [];
       loading = false;
+      hasError = false;
       page = 0;
       input.value = "";
       syncSearchUrl("");
@@ -201,6 +203,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     loading = true;
+    hasError = false;
     renderStage();
 
     const reqAbort = new AbortController();
@@ -220,10 +223,12 @@ export function mount(container: HTMLElement): ViewCleanup {
         cachedSearchQuery = trimmed;
         cachedSearchResults = filtered;
         results = filtered;
+        hasError = false;
       })
       .catch(() => {
         if (signal.aborted || reqSignal.aborted) return;
         results = [];
+        hasError = true;
       })
       .finally(() => {
         if (!signal.aborted && !reqSignal.aborted) {
@@ -250,19 +255,25 @@ export function mount(container: HTMLElement): ViewCleanup {
     if (trimmed === cachedSearchQuery && cachedSearchResults.length > 0) {
       results = cachedSearchResults;
       loading = false;
+      hasError = false;
       syncSearchUrl(trimmed);
       renderStage();
       return;
     }
 
     page = 0;
+    hasError = false;
 
-    if (trimmed.length === 0) {
-      cachedSearchQuery = "";
-      cachedSearchResults = [];
+    const isShortNonCjk =
+      trimmed.length < 2 && !/[\u4e00-\u9fff]/.test(trimmed);
+    if (trimmed.length === 0 || isShortNonCjk) {
+      if (trimmed.length === 0) {
+        cachedSearchQuery = "";
+        cachedSearchResults = [];
+      }
       results = [];
       loading = false;
-      syncSearchUrl("");
+      syncSearchUrl(trimmed);
       renderStage();
       return;
     }
@@ -275,7 +286,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (signal.aborted) return;
       syncSearchUrl(trimmed);
       executeSearch(trimmed);
-    }, 400);
+    }, 550);
   }
 
   input.addEventListener(
@@ -382,7 +393,11 @@ export function mount(container: HTMLElement): ViewCleanup {
     emptyWrap.className = "empty-state";
     const trimmed = query.trim();
 
-    if (trimmed.length > 0) {
+    if (hasError && trimmed.length > 0) {
+      emptyWrap.innerHTML = `<p class="empty-state-title">${escapeHtml(
+        t("search.errorTitle")
+      )}</p><p class="empty-state-desc">${escapeHtml(t("search.errorDesc"))}</p>`;
+    } else if (trimmed.length > 0 && (trimmed.length >= 2 || /[\u4e00-\u9fff]/.test(trimmed))) {
       emptyWrap.innerHTML = `<p class="empty-state-title">${escapeHtml(
         t("search.noResultsTitle", { query: trimmed })
       )}</p><p class="empty-state-desc">${escapeHtml(t("search.noResultsDesc"))}</p>`;
