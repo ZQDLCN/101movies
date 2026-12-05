@@ -1962,8 +1962,10 @@ export function mount(
     const list = document.createElement("div");
     list.className = "server-pills-list";
 
+    const effectiveSelectedIndex =
+      activeServerIndex !== null ? activeServerIndex : 0;
     visiblePageItems.forEach(({ src, absoluteIndex }) => {
-      const isSelected = isPlaying && activeServerIndex === absoluteIndex;
+      const isSelected = effectiveSelectedIndex === absoluteIndex;
       const isHighPing = src.latencyMs >= HIGH_PING_THRESHOLD_MS;
       const effectiveQuality =
         detectedQualities[src.sourceId] || src.quality || "1080P";

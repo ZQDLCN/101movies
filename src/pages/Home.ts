@@ -14,6 +14,7 @@ import {
   GRID_COLS_CLASS,
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
+  applyIndicatorPosition,
   attachHorizontalSwipe,
   attachWheelPagination,
   cn,
@@ -220,11 +221,15 @@ export function mount(container: HTMLElement): ViewCleanup {
     });
   };
 
-  const updateMediaToggle = () => {
+  const updateMediaToggle = (animate = true) => {
     const tabW = gridState.isMobileView ? 72 : 88;
     const idx = mediaType === "tv" ? 1 : 0;
-    mediaIndicator.style.width = `${tabW}px`;
-    mediaIndicator.style.transform = `translate3d(${idx * (tabW + 4)}px, 0, 0)`;
+    applyIndicatorPosition(
+      mediaIndicator,
+      `translate3d(${idx * (tabW + 4)}px, 0, 0)`,
+      animate,
+      tabW
+    );
     mediaTypes.forEach((ty) => {
       const btn = mediaBtns.get(ty.id);
       if (!btn) return;
@@ -236,7 +241,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   };
 
   const updateControlWidths = () => {
-    updateMediaToggle();
+    updateMediaToggle(false);
     categoryTrack.setPillWidth(
       gridState.isMobileView
         ? CATEGORY_PILL_WIDTH_MOBILE

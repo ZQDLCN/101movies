@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
+    "build": "node scripts/prepare-adfilter.mjs && vite build",
     "pages:dev": "wrangler pages dev dist",
     "pages:deploy": "wrangler pages deploy dist",
     "build:server": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",

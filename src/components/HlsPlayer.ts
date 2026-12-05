@@ -33,7 +33,45 @@ declare global {
 // NOTE: DO NOT statically import hls.js into the main IIFE (~160 KiB gzip savings on browse pages).
 // Keep on-demand script loading, and keep iOS Safari on native HLS via hasStandardMSE().
 const HLS_SCRIPT_URL = "/vendor/hls.light-1.7.4.min.js";
+const PLAYER_VOLUME_KEY = "player_volume";
+const PLAYER_MUTED_KEY = "player_muted";
 let hlsLoadPromise: Promise<typeof HlsType | null> | null = null;
+
+function readSavedVolumeState(): {
+  volume: number | null;
+  muted: boolean | null;
+} {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return { volume: null, muted: null };
+  }
+  let volume: number | null = null;
+  let muted: boolean | null = null;
+  try {
+    const rawVol = window.localStorage.getItem(PLAYER_VOLUME_KEY);
+    if (rawVol !== null) {
+      const parsed = parseFloat(rawVol);
+      if (Number.isFinite(parsed)) {
+        volume = Math.max(0, Math.min(1, parsed));
+      }
+    }
+    const rawMuted = window.localStorage.getItem(PLAYER_MUTED_KEY);
+    if (rawMuted === "1" || rawMuted === "0") {
+      muted = rawMuted === "1";
+    }
+  } catch {}
+  return { volume, muted };
+}
+
+function saveVolumeState(volume: number, muted: boolean): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    if (Number.isFinite(volume)) {
+      const clamped = Math.max(0, Math.min(1, volume));
+      window.localStorage.setItem(PLAYER_VOLUME_KEY, clamped.toFixed(3));
+    }
+    window.localStorage.setItem(PLAYER_MUTED_KEY, muted ? "1" : "0");
+  } catch {}
+}
 
 export function normalizeStreamUrl(rawUrl: string): string {
   const trimmed = String(rawUrl || "").trim();
@@ -248,6 +286,17 @@ export function createHlsPlayer(
   video.setAttribute("webkit-playsinline", "");
   if ("disablePictureInPicture" in video) {
     (video as any).disablePictureInPicture = false;
+  }
+  const savedVolumeState = readSavedVolumeState();
+  if (savedVolumeState.volume !== null) {
+    try {
+      video.volume = savedVolumeState.volume;
+    } catch {}
+  }
+  if (savedVolumeState.muted !== null) {
+    try {
+      video.muted = savedVolumeState.muted;
+    } catch {}
   }
   video.className = "player-video";
   container.replaceChildren(video);
@@ -589,6 +638,15 @@ export function createHlsPlayer(
 
   video.addEventListener("loadedmetadata", handleVideoDims, { signal });
   video.addEventListener("resize", handleVideoDims, { signal });
+  video.addEventListener(
+    "volumechange",
+    () => {
+      if (!destroyed) {
+        saveVolumeState(video.volume, video.muted);
+      }
+    },
+    { signal }
+  );
   video.addEventListener(
     "timeupdate",
     () => {

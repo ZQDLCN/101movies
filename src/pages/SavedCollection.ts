@@ -8,6 +8,7 @@ import {
   GRID_COLS_CLASS,
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
+  applyIndicatorPosition,
   attachHorizontalSwipe,
   attachWheelPagination,
   cn,
@@ -76,7 +77,7 @@ export function mountSavedCollection(
     true,
     (next) => {
       gridState = next;
-      updateFilterToggle();
+      updateFilterToggle(false);
       renderStage();
     },
     signal
@@ -227,15 +228,19 @@ export function mountSavedCollection(
     }
   }
 
-  function updateFilterToggle() {
+  function updateFilterToggle(animate = true) {
     const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
     const tabW = winW < 520 ? 58 : winW < 768 ? 72 : 84;
     const activeIdx = Math.max(
       0,
       filterOptions.findIndex((opt) => opt.id === filterType)
     );
-    filterIndicator.style.width = `${tabW}px`;
-    filterIndicator.style.transform = `translate3d(${activeIdx * (tabW + 4)}px, 0, 0)`;
+    applyIndicatorPosition(
+      filterIndicator,
+      `translate3d(${activeIdx * (tabW + 4)}px, 0, 0)`,
+      animate,
+      tabW
+    );
 
     filterOptions.forEach((opt) => {
       const btn = filterBtns.get(opt.id);
@@ -369,9 +374,9 @@ export function mountSavedCollection(
     },
     { signal }
   );
-  window.addEventListener("resize", updateFilterToggle, { signal });
+  window.addEventListener("resize", () => updateFilterToggle(false), { signal });
 
-  updateFilterToggle();
+  updateFilterToggle(false);
   renderStage();
   void pullSyncState();
 

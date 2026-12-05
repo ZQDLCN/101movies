@@ -16,8 +16,61 @@ import {
 } from "../utils";
 import type { ViewCleanup } from "./Home";
 
+const CONTACT_EMAIL = "helloworld.sandbox875@passinbox.com";
+
+interface PulseStats {
+  views: number;
+  visitors: number;
+}
+
 let cachedSearchQuery = "";
 let cachedSearchResults: MediaItem[] = [];
+let cachedPulse: PulseStats | null = null;
+let pulseFetchStarted = false;
+
+function formatCompactCount(val: number): string {
+  const n = Math.max(0, Math.round(val));
+  if (n >= 1_000_000) {
+    return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (n >= 1_000) {
+    return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  return String(n);
+}
+
+function copyTextWithFallback(text: string): Promise<boolean> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    return navigator.clipboard
+      .writeText(text)
+      .then(() => true)
+      .catch(() => fallbackExecCopy(text));
+  }
+  return Promise.resolve(fallbackExecCopy(text));
+}
+
+function fallbackExecCopy(text: string): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
 
 export function mount(container: HTMLElement): ViewCleanup {
   const ac = new AbortController();
@@ -42,6 +95,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let searchAbort: AbortController | null = null;
   let gridRenderAbort: AbortController | null = null;
+  let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   let gridState = observeResponsiveGrid(
     false,
@@ -139,6 +193,10 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
+      }
+      if (copyFeedbackTimer) {
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = null;
       }
       searchAbort?.abort();
       searchAbort = null;
@@ -402,20 +460,127 @@ export function mount(container: HTMLElement): ViewCleanup {
         t("search.noResultsTitle", { query: trimmed })
       )}</p><p class="empty-state-desc">${escapeHtml(t("search.noResultsDesc"))}</p>`;
     } else {
-      emptyWrap.innerHTML = `<p class="empty-state-hint">${escapeHtml(
-        t("search.emptyHint")
-      )}</p><p class="empty-state-credit">${escapeHtml(
-        t("search.creatorPrefix")
-      )}Dexter${escapeHtml(
-        t("search.creatorSuffix")
-      )}</p><p class="empty-state-credit empty-state-contact">${escapeHtml(
-        t("search.contactPrefix")
-      )}<a class="empty-state-credit-link" href="mailto:helloworld.sandbox875@passinbox.com">helloworld.sandbox875@passinbox.com</a></p>`;
+      const pulseWrap = document.createElement("div");
+      pulseWrap.className = "search-pulse-wrap";
+
+      if (cachedPulse && (cachedPulse.views > 0 || cachedPulse.visitors > 0)) {
+        const eyebrow = document.createElement("div");
+        eyebrow.className = "search-pulse-eyebrow";
+        eyebrow.innerHTML = `<span class="search-pulse-dot" aria-hidden="true"></span><span>${escapeHtml(
+          t("search.statsUpdated")
+        )}</span>`;
+
+        const metricsRow = document.createElement("div");
+        metricsRow.className = "search-pulse-metrics";
+
+        const viewsStat = document.createElement("div");
+        viewsStat.className = "search-pulse-stat";
+        viewsStat.innerHTML = `<span class="search-pulse-num tabular-nums">${escapeHtml(
+          formatCompactCount(cachedPulse.views)
+        )}</span><span class="search-pulse-label">${escapeHtml(
+          t("search.statsViews")
+        )}</span>`;
+
+        const statDivider = document.createElement("div");
+        statDivider.className = "search-pulse-divider";
+        statDivider.setAttribute("aria-hidden", "true");
+
+        const visitorsStat = document.createElement("div");
+        visitorsStat.className = "search-pulse-stat";
+        visitorsStat.innerHTML = `<span class="search-pulse-num tabular-nums">${escapeHtml(
+          formatCompactCount(cachedPulse.visitors)
+        )}</span><span class="search-pulse-label">${escapeHtml(
+          t("search.statsVisitors")
+        )}</span>`;
+
+        metricsRow.append(viewsStat, statDivider, visitorsStat);
+        pulseWrap.append(eyebrow, metricsRow);
+      }
+
+      const contactBlock = document.createElement("div");
+      contactBlock.className = "search-contact-block";
+
+      const contactHeading = document.createElement("div");
+      contactHeading.className = "search-contact-heading";
+      contactHeading.innerHTML = `${icons.mail(
+        "search-contact-icon",
+        15
+      )}<span>${escapeHtml(t("search.contactTitle"))}</span>`;
+
+      const contactRow = document.createElement("div");
+      contactRow.className = "search-contact-row";
+
+      const emailLink = document.createElement("a");
+      emailLink.className = "search-contact-email";
+      emailLink.href = `mailto:${CONTACT_EMAIL}`;
+      emailLink.textContent = CONTACT_EMAIL;
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "search-copy-btn";
+      copyBtn.setAttribute("aria-label", t("search.copyEmailAria"));
+      copyBtn.title = t("search.copyEmailAria");
+      copyBtn.tabIndex = 0;
+
+      const copyInner = document.createElement("span");
+      copyInner.className = "search-copy-btn-inner";
+      copyInner.innerHTML = icons.copy("", 14);
+      copyBtn.appendChild(copyInner);
+
+      copyBtn.addEventListener("click", () => {
+        void copyTextWithFallback(CONTACT_EMAIL).then((ok) => {
+          if (!ok || signal.aborted) return;
+          copyBtn.classList.add("is-copied");
+          copyBtn.setAttribute("aria-label", t("search.copied"));
+          copyBtn.title = t("search.copied");
+          copyInner.innerHTML = icons.check("", 14);
+          if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
+          copyFeedbackTimer = setTimeout(() => {
+            copyFeedbackTimer = null;
+            if (signal.aborted) return;
+            copyBtn.classList.remove("is-copied");
+            copyBtn.setAttribute("aria-label", t("search.copyEmailAria"));
+            copyBtn.title = t("search.copyEmailAria");
+            copyInner.innerHTML = icons.copy("", 14);
+          }, 1800);
+        });
+      });
+
+      contactRow.append(emailLink, copyBtn);
+      contactBlock.append(contactHeading, contactRow);
+      pulseWrap.appendChild(contactBlock);
+      emptyWrap.appendChild(pulseWrap);
     }
     stage.replaceChildren(emptyWrap);
   }
 
   syncClearButton();
+
+  if (!pulseFetchStarted && typeof window !== "undefined") {
+    pulseFetchStarted = true;
+    fetch("/pulse.json", { cache: "default" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { views?: unknown; visitors?: unknown } | null) => {
+        const views = Number(data?.views || 0);
+        const visitors = Number(data?.visitors || 0);
+        if (
+          Number.isFinite(views) &&
+          Number.isFinite(visitors) &&
+          (views > 0 || visitors > 0)
+        ) {
+          cachedPulse = { views, visitors };
+          if (
+            !signal.aborted &&
+            !loading &&
+            results.length === 0 &&
+            query.trim().length === 0
+          ) {
+            renderStage();
+          }
+        }
+      })
+      .catch(() => {});
+  }
 
   if (
     urlQuery &&
@@ -438,6 +603,10 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
+      }
+      if (copyFeedbackTimer) {
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = null;
       }
       searchAbort?.abort();
       gridRenderAbort?.abort();

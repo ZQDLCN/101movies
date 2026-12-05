@@ -167,6 +167,10 @@ svg {
   transform: scale(0.95);
 }
 
+.is-no-transition {
+  transition: none !important;
+}
+
 .bottom-nav-link {
   position: relative;
   z-index: 10;
@@ -2101,6 +2105,207 @@ svg {
   text-underline-offset: 3px;
 }
 
+/* Search Empty-State 7-Day Traffic & Contact */
+.search-pulse-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  padding: 0 8px;
+}
+
+.search-pulse-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.42);
+  margin-bottom: 14px;
+}
+
+.search-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #4ade80;
+  flex-shrink: 0;
+}
+
+.search-pulse-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin-bottom: 28px;
+}
+
+.search-pulse-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.search-pulse-num {
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.search-pulse-label {
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.search-pulse-divider {
+  width: 1px;
+  height: 44px;
+  background-color: rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+
+.search-contact-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-contact-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.search-contact-icon {
+  color: rgba(255, 255, 255, 0.65);
+  flex-shrink: 0;
+}
+
+.search-contact-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.search-contact-email {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.45);
+  text-decoration: none;
+  letter-spacing: 0.01em;
+  outline: none;
+  word-break: break-all;
+  transition: color 200ms ease;
+}
+
+@media (hover: hover) {
+  .search-contact-email:hover {
+    color: rgba(255, 255, 255, 0.85);
+  }
+}
+
+.search-contact-email:focus-visible {
+  color: rgba(255, 255, 255, 0.85);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.search-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: rgba(255, 255, 255, 0.42);
+  cursor: pointer;
+  flex-shrink: 0;
+  outline: none;
+  transition: color 200ms ease, background-color 200ms ease, border-color 200ms ease;
+}
+
+@media (hover: hover) {
+  .search-copy-btn:hover {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+}
+
+.search-copy-btn:focus-visible {
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+.search-copy-btn.is-copied {
+  color: #4ade80;
+}
+
+.search-copy-btn-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@media (hover: hover) {
+  .search-copy-btn:hover .search-copy-btn-inner {
+    transform: scale(1.2);
+  }
+}
+
+.search-copy-btn:focus-visible .search-copy-btn-inner {
+  transform: scale(1.2);
+}
+
+@media (min-width: 640px) {
+  .search-pulse-eyebrow {
+    font-size: 11px;
+    margin-bottom: 18px;
+  }
+
+  .search-pulse-metrics {
+    gap: 40px;
+    margin-bottom: 34px;
+  }
+
+  .search-pulse-num {
+    font-size: 46px;
+  }
+
+  .search-pulse-label {
+    font-size: 12px;
+  }
+
+  .search-pulse-divider {
+    height: 54px;
+  }
+
+  .search-contact-heading {
+    font-size: 14px;
+  }
+
+  .search-contact-email {
+    font-size: 13px;
+  }
+}
+
 @media (min-width: 640px) {
   .empty-state-title {
     font-size: 20px;
@@ -2996,7 +3201,7 @@ svg {
 .player-title {
   margin: 0 0 8px 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 500;
   color: #ffffff;
   max-width: 64rem;
   line-height: 1.2;
@@ -3006,8 +3211,8 @@ svg {
 }
 
 .player-title-secondary {
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.7);
+  font-weight: 300;
+  color: rgba(255, 255, 255, 0.68);
   font-size: 20px;
   margin-left: 12px;
 }
@@ -3175,10 +3380,12 @@ svg {
   .player-title {
     margin-bottom: 12px;
     font-size: 30px;
+    font-weight: 400;
   }
 
   .player-title-secondary {
     font-size: 24px;
+    font-weight: 300;
   }
 
   .player-meta-row {
@@ -4458,6 +4665,7 @@ svg {
   justify-content: center;
   width: 100%;
   height: 44px;
+  flex-shrink: 0;
   border-radius: 9999px;
   background-color: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -4796,6 +5004,7 @@ svg {
   .clear-history-btn-inner,
   .sync-btn-inner,
   .search-clear-inner,
+  .search-copy-btn-inner,
   .media-card-remove-icon,
   .back-btn-inner,
   .player-action-btn-inner,
@@ -4841,6 +5050,8 @@ svg {
 
   .media-card-remove:hover .media-card-remove-icon,
   .media-card-remove:focus-visible .media-card-remove-icon,
+  .search-copy-btn:hover .search-copy-btn-inner,
+  .search-copy-btn:focus-visible .search-copy-btn-inner,
   .episodes-popover-action:hover .popover-icon-inner,
   .episodes-popover-action:focus-visible .popover-icon-inner,
   .episodes-popover-close:hover .popover-icon-inner,
@@ -5000,6 +5211,7 @@ html.no-focus-visible .page-nav-icon,
 html.no-focus-visible .clear-history-btn-inner,
 html.no-focus-visible .sync-btn-inner,
 html.no-focus-visible .search-clear-inner,
+html.no-focus-visible .search-copy-btn-inner,
 html.no-focus-visible .media-card-remove-icon,
 html.no-focus-visible .player-action-btn-inner,
 html.no-focus-visible .server-pill-inner,
@@ -5251,6 +5463,30 @@ html.ios-standalone .modal-backdrop {
 
   .top-bar--single-row > * + * {
     margin-left: 8px;
+  }
+
+  .search-pulse-eyebrow > * + * {
+    margin-left: 7px;
+  }
+
+  .search-pulse-metrics > * + * {
+    margin-left: 24px;
+  }
+
+  .search-pulse-stat > * + * {
+    margin-top: 4px;
+  }
+
+  .search-contact-block > * + * {
+    margin-top: 8px;
+  }
+
+  .search-contact-heading > * + * {
+    margin-left: 7px;
+  }
+
+  .search-contact-row > * + * {
+    margin-left: 6px;
   }
 
   .top-bar-right > * + * {
@@ -5523,6 +5759,10 @@ html.ios-standalone .modal-backdrop {
 
     .player-actions-right > * + * {
       margin-left: 10px;
+    }
+
+    .search-pulse-metrics > * + * {
+      margin-left: 40px;
     }
   }
 

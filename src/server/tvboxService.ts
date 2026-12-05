@@ -1211,6 +1211,175 @@ export function evaluateYearMatch(
   return { matched: false, bonus: 0 };
 }
 
+type RegionBucket =
+  | "CN_GREATER"
+  | "KR"
+  | "JP"
+  | "WESTERN"
+  | "TH"
+  | "IN"
+  | "RU";
+
+const TMDB_COUNTRY_BUCKET: Record<string, RegionBucket> = {
+  CN: "CN_GREATER",
+  HK: "CN_GREATER",
+  TW: "CN_GREATER",
+  MO: "CN_GREATER",
+  SG: "CN_GREATER",
+  KR: "KR",
+  JP: "JP",
+  US: "WESTERN",
+  GB: "WESTERN",
+  UK: "WESTERN",
+  CA: "WESTERN",
+  AU: "WESTERN",
+  NZ: "WESTERN",
+  IE: "WESTERN",
+  FR: "WESTERN",
+  DE: "WESTERN",
+  ES: "WESTERN",
+  IT: "WESTERN",
+  NL: "WESTERN",
+  SE: "WESTERN",
+  NO: "WESTERN",
+  DK: "WESTERN",
+  FI: "WESTERN",
+  BE: "WESTERN",
+  CH: "WESTERN",
+  AT: "WESTERN",
+  PL: "WESTERN",
+  CZ: "WESTERN",
+  PT: "WESTERN",
+  GR: "WESTERN",
+  HU: "WESTERN",
+  RO: "WESTERN",
+  MX: "WESTERN",
+  BR: "WESTERN",
+  AR: "WESTERN",
+  CO: "WESTERN",
+  CL: "WESTERN",
+  ZA: "WESTERN",
+  IL: "WESTERN",
+  TH: "TH",
+  IN: "IN",
+  RU: "RU",
+  UA: "RU",
+  BY: "RU",
+  KZ: "RU",
+};
+
+const TMDB_LANG_BUCKET: Record<string, RegionBucket> = {
+  zh: "CN_GREATER",
+  cn: "CN_GREATER",
+  ko: "KR",
+  ja: "JP",
+  en: "WESTERN",
+  fr: "WESTERN",
+  de: "WESTERN",
+  es: "WESTERN",
+  it: "WESTERN",
+  pt: "WESTERN",
+  nl: "WESTERN",
+  sv: "WESTERN",
+  no: "WESTERN",
+  da: "WESTERN",
+  fi: "WESTERN",
+  pl: "WESTERN",
+  cs: "WESTERN",
+  el: "WESTERN",
+  hu: "WESTERN",
+  ro: "WESTERN",
+  he: "WESTERN",
+  th: "TH",
+  hi: "IN",
+  ta: "IN",
+  te: "IN",
+  ml: "IN",
+  bn: "IN",
+  pa: "IN",
+  ru: "RU",
+  uk: "RU",
+};
+
+const VOD_AREA_BUCKET_RULES: Array<[RegExp, RegionBucket]> = [
+  [/大陆|内地|中国|国产|香港|港台|台湾|新加坡|澳门/, "CN_GREATER"],
+  [/韩国|南韩|朝鲜/, "KR"],
+  [/日本/, "JP"],
+  [
+    /美国|英国|加拿大|澳大利亚|澳洲|新西兰|欧美|欧洲|法国|德国|西班牙|意大利|爱尔兰|瑞典|丹麦|挪威|芬兰|荷兰|比利时|瑞士|奥地利|波兰|捷克|葡萄牙|希腊|墨西哥|巴西|阿根廷|以色列|南非/,
+    "WESTERN",
+  ],
+  [/泰国/, "TH"],
+  [/印度/, "IN"],
+  [/俄罗斯|苏联|乌克兰/, "RU"],
+];
+
+// Never map 国语/普通话/汉语 to CN_GREATER because foreign movies often carry Chinese dub tracks.
+const VOD_LANG_BUCKET_RULES: Array<[RegExp, RegionBucket]> = [
+  [/韩语|朝鲜语/, "KR"],
+  [/日语/, "JP"],
+  [/英语|法语|德语|西班牙语|意大利语/, "WESTERN"],
+  [/泰语/, "TH"],
+  [/印地语/, "IN"],
+  [/俄语/, "RU"],
+];
+
+export function evaluateRegionMatch(
+  tmdbCountries?: string[],
+  tmdbOrigLang?: string,
+  vodArea?: unknown,
+  vodLang?: unknown
+): { compatible: boolean; bonus: number } {
+  const tmdbBuckets = new Set<RegionBucket>();
+  if (Array.isArray(tmdbCountries)) {
+    for (const c of tmdbCountries) {
+      const b = TMDB_COUNTRY_BUCKET[String(c || "").trim().toUpperCase()];
+      if (b) tmdbBuckets.add(b);
+    }
+  }
+  if (tmdbOrigLang) {
+    const b = TMDB_LANG_BUCKET[String(tmdbOrigLang).trim().toLowerCase()];
+    if (b) tmdbBuckets.add(b);
+  }
+  if (tmdbBuckets.size === 0) {
+    return { compatible: true, bonus: 0 };
+  }
+
+  const vodBuckets = new Set<RegionBucket>();
+  const normArea = toSimplifiedChinese(String(vodArea || "")).trim();
+  if (normArea) {
+    const tokens = normArea
+      .split(/[,/、\s|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const tok of tokens) {
+      for (const [re, bucket] of VOD_AREA_BUCKET_RULES) {
+        if (re.test(tok)) vodBuckets.add(bucket);
+      }
+    }
+  }
+
+  if (vodBuckets.size === 0) {
+    const normLang = toSimplifiedChinese(String(vodLang || "")).trim();
+    if (normLang) {
+      for (const [re, bucket] of VOD_LANG_BUCKET_RULES) {
+        if (re.test(normLang)) vodBuckets.add(bucket);
+      }
+    }
+  }
+
+  if (vodBuckets.size === 0) {
+    return { compatible: true, bonus: 0 };
+  }
+
+  for (const b of vodBuckets) {
+    if (tmdbBuckets.has(b)) {
+      return { compatible: true, bonus: 35 };
+    }
+  }
+  return { compatible: false, bonus: 0 };
+}
+
 export function parseAllIsoDateDays(raw: unknown): number[] {
   const str = String(raw || "").trim();
   if (!str) return [];
@@ -2243,6 +2412,8 @@ function evaluateMovieCandidate(params: {
   targetDateDay: number | null;
   doubanDates?: Map<string, Set<number>>;
   matchedMovieDoubanIds?: Set<string>;
+  originCountries?: string[];
+  originalLanguage?: string;
 }): { matched: boolean; score: number; matchedByExactDate: boolean } {
   const {
     item,
@@ -2251,11 +2422,23 @@ function evaluateMovieCandidate(params: {
     targetDateDay,
     doubanDates,
     matchedMovieDoubanIds,
+    originCountries,
+    originalLanguage,
   } = params;
   const vodName = String(item?.vod_name || "").trim();
   const vodSub = String(item?.vod_sub || "").trim();
   const vodYearMatch = String(item?.vod_year || "").match(/(19|20)\d{2}/);
   const vodYear = vodYearMatch ? vodYearMatch[0] : "";
+
+  const regionCheck = evaluateRegionMatch(
+    originCountries,
+    originalLanguage,
+    item?.vod_area,
+    item?.vod_lang
+  );
+  if (!regionCheck.compatible) {
+    return { matched: false, score: 0, matchedByExactDate: false };
+  }
 
   let titleScore = computeTitleMatchScore(
     vodName,
@@ -2276,14 +2459,14 @@ function evaluateMovieCandidate(params: {
   if (dayDiff !== null && dayDiff <= 4 && titleScore >= 110) {
     return {
       matched: true,
-      score: titleScore + 160,
+      score: titleScore + 160 + regionCheck.bonus,
       matchedByExactDate: true,
     };
   }
   if (dayDiff !== null && dayDiff <= 45 && titleScore >= 140) {
     return {
       matched: true,
-      score: titleScore + 110,
+      score: titleScore + 110 + regionCheck.bonus,
       matchedByExactDate: false,
     };
   }
@@ -2296,7 +2479,7 @@ function evaluateMovieCandidate(params: {
   }
   return {
     matched: true,
-    score: titleScore + yearCheck.bonus,
+    score: titleScore + yearCheck.bonus + regionCheck.bonus,
     matchedByExactDate: false,
   };
 }
@@ -2380,6 +2563,8 @@ function buildCrossSiteDoubanConsensus(params: {
   targetDateDay: number | null;
   isAnimation?: boolean;
   tmdbSeasons?: TmdbSeasonMeta[];
+  originCountries?: string[];
+  originalLanguage?: string;
 }): CrossSiteDoubanConsensus {
   const {
     batches,
@@ -2389,6 +2574,8 @@ function buildCrossSiteDoubanConsensus(params: {
     targetDateDay,
     isAnimation,
     tmdbSeasons,
+    originCountries,
+    originalLanguage,
   } = params;
 
   const doubanDates = buildDoubanDatesMap(batches);
@@ -2420,6 +2607,16 @@ function buildCrossSiteDoubanConsensus(params: {
 
       if (mediaType === "tv" && tmdbSeasons && tmdbSeasons.length > 0) {
         if (doubanSeason.has(dbId)) continue;
+        if (
+          !evaluateRegionMatch(
+            originCountries,
+            originalLanguage,
+            item.vod_area,
+            item.vod_lang
+          ).compatible
+        ) {
+          continue;
+        }
         const pubDays = getEffectivePubDays(item, doubanDates);
         if (pubDays.length === 0) continue;
 
@@ -2446,6 +2643,8 @@ function buildCrossSiteDoubanConsensus(params: {
           targetYear,
           targetDateDay,
           doubanDates,
+          originCountries,
+          originalLanguage,
         });
         if (mEval.matched && (mEval.matchedByExactDate || mEval.score >= 300)) {
           matchedMovieDoubanIds.add(dbId);
@@ -2465,6 +2664,8 @@ function hasQuickPlayableMatch(params: {
   mediaType?: "movie" | "tv";
   isAnimation?: boolean;
   tmdbSeasons?: TmdbSeasonMeta[];
+  originCountries?: string[];
+  originalLanguage?: string;
 }): boolean {
   const {
     list,
@@ -2474,6 +2675,8 @@ function hasQuickPlayableMatch(params: {
     mediaType,
     isAnimation,
     tmdbSeasons,
+    originCountries,
+    originalLanguage,
   } = params;
   for (const item of list) {
     if (!item?.vod_play_url) continue;
@@ -2494,6 +2697,16 @@ function hasQuickPlayableMatch(params: {
     const vodYear = vodYearMatch ? vodYearMatch[0] : "";
 
     if (mediaType === "tv") {
+      if (
+        !evaluateRegionMatch(
+          originCountries,
+          originalLanguage,
+          item.vod_area,
+          item.vod_lang
+        ).compatible
+      ) {
+        continue;
+      }
       const pubDays = parseAllIsoDateDays(item.vod_pubdate);
       const tvRes = resolveTvCandidateMatch({
         vodName,
@@ -2514,6 +2727,8 @@ function hasQuickPlayableMatch(params: {
         preparedTargets,
         targetYear,
         targetDateDay,
+        originCountries,
+        originalLanguage,
       });
       if (mEval.matched && mEval.score >= 160) return true;
     }
@@ -2530,6 +2745,8 @@ function assembleSourcesFromRawBatch(params: {
   isAnimation?: boolean;
   tmdbSeasons?: TmdbSeasonMeta[];
   consensus?: CrossSiteDoubanConsensus;
+  originCountries?: string[];
+  originalLanguage?: string;
 }): ResolvedStreamSource[] {
   const {
     batch,
@@ -2540,6 +2757,8 @@ function assembleSourcesFromRawBatch(params: {
     isAnimation,
     tmdbSeasons,
     consensus,
+    originCountries,
+    originalLanguage,
   } = params;
   const { site, keyword, list, latencyMs } = batch;
 
@@ -2614,6 +2833,15 @@ function assembleSourcesFromRawBatch(params: {
     let hasExplicitTitleSeason = false;
 
     if (mediaType === "tv") {
+      const regionCheck = evaluateRegionMatch(
+        originCountries,
+        originalLanguage,
+        item.vod_area,
+        item.vod_lang
+      );
+      if (!regionCheck.compatible) {
+        continue;
+      }
       const tvRes = resolveTvCandidateMatch({
         vodName,
         vodSub,
@@ -2642,7 +2870,10 @@ function assembleSourcesFromRawBatch(params: {
       if (!yearCheck.matched && tvRes.tmdbMatchedSeason === null) {
         continue;
       }
-      score = tvRes.titleScore + (yearCheck.matched ? yearCheck.bonus : 105);
+      score =
+        tvRes.titleScore +
+        (yearCheck.matched ? yearCheck.bonus : 105) +
+        regionCheck.bonus;
       seasonNumber = tvRes.seasonNumber;
       partNumber = tvRes.partNumber;
       isFinalSeason = tvRes.isFinalSeason;
@@ -2658,6 +2889,8 @@ function assembleSourcesFromRawBatch(params: {
         targetDateDay,
         doubanDates: consensus?.doubanDates,
         matchedMovieDoubanIds: consensus?.matchedMovieDoubanIds,
+        originCountries,
+        originalLanguage,
       });
       if (!mEval.matched) {
         continue;
@@ -3247,6 +3480,8 @@ interface TmdbCandidateMetadata {
   primaryZhTitle?: string;
   isAnimation?: boolean;
   seasons?: TmdbSeasonMeta[];
+  originCountries?: string[];
+  originalLanguage?: string;
   expiresAt: number;
 }
 
@@ -3332,7 +3567,7 @@ async function getTmdbCandidateMetadata(
     typeof caches !== "undefined" ? (caches as any).default : null;
   const edgeCacheReq =
     tmdbId && edgeCache
-      ? new Request(`https://tmdb-meta.101movies.internal/v7/${type}/${tmdbId}`, {
+      ? new Request(`https://tmdb-meta.101movies.internal/v8/${type}/${tmdbId}`, {
           method: "GET",
         })
       : null;
@@ -3363,6 +3598,22 @@ async function getTmdbCandidateMetadata(
   let primaryZhTitle: string | undefined;
   let isAnimation: boolean | undefined;
   let seasons: TmdbSeasonMeta[] | undefined;
+  const originCountrySet = new Set<string>();
+  let originalLanguage: string | undefined;
+
+  const addOriginCountries = (raw: unknown) => {
+    if (!Array.isArray(raw)) return;
+    for (const c of raw) {
+      const code =
+        typeof c === "string"
+          ? c
+          : c && typeof c === "object" && "iso_3166_1" in c
+          ? (c as { iso_3166_1?: unknown }).iso_3166_1
+          : "";
+      const up = String(code || "").trim().toUpperCase();
+      if (up) originCountrySet.add(up);
+    }
+  };
 
   const addCandidateTitle = (raw?: string) => {
     if (!raw || typeof raw !== "string") return;
@@ -3407,6 +3658,10 @@ async function getTmdbCandidateMetadata(
     ) {
       isAnimation = true;
     }
+    addOriginCountries(hintItem.origin_country);
+    if (typeof hintItem.original_language === "string" && hintItem.original_language.trim()) {
+      originalLanguage = hintItem.original_language.trim().toLowerCase();
+    }
   }
 
   if (tmdbId && tmdbApiKey) {
@@ -3419,6 +3674,11 @@ async function getTmdbCandidateMetadata(
         const d: any = await res.json();
         const zhTitle = d.title || d.name;
         const origTitle = d.original_title || d.original_name;
+        addOriginCountries(d.origin_country);
+        addOriginCountries(d.production_countries);
+        if (typeof d.original_language === "string" && d.original_language.trim()) {
+          originalLanguage = d.original_language.trim().toLowerCase();
+        }
         const dateStr = d.release_date || d.first_air_date;
         if (dateStr && typeof dateStr === "string") {
           releaseYear = dateStr.slice(0, 4);
@@ -3590,6 +3850,9 @@ async function getTmdbCandidateMetadata(
     primaryZhTitle,
     isAnimation,
     seasons,
+    originCountries:
+      originCountrySet.size > 0 ? Array.from(originCountrySet) : undefined,
+    originalLanguage,
     expiresAt: Date.now() + 60 * 60 * 1000,
   };
   if (candidateTitles.length > 0) {
@@ -4412,6 +4675,8 @@ export async function resolveStreamsForMedia(params: {
           mediaType: type,
           isAnimation: meta.isAnimation,
           tmdbSeasons: meta.seasons,
+          originCountries: meta.originCountries,
+          originalLanguage: meta.originalLanguage,
         });
         if (ok) quickMatchedSites.add(b.site.id);
         return ok;
@@ -4455,6 +4720,8 @@ export async function resolveStreamsForMedia(params: {
             mediaType: type,
             isAnimation: meta.isAnimation,
             tmdbSeasons: meta.seasons,
+            originCountries: meta.originCountries,
+            originalLanguage: meta.originalLanguage,
           }),
         onOutcome: trackOutcome,
       });
@@ -4475,6 +4742,8 @@ export async function resolveStreamsForMedia(params: {
     targetDateDay,
     isAnimation: meta.isAnimation,
     tmdbSeasons: meta.seasons,
+    originCountries: meta.originCountries,
+    originalLanguage: meta.originalLanguage,
   });
 
   for (const batch of allBatches) {
@@ -4487,6 +4756,8 @@ export async function resolveStreamsForMedia(params: {
       isAnimation: meta.isAnimation,
       tmdbSeasons: meta.seasons,
       consensus,
+      originCountries: meta.originCountries,
+      originalLanguage: meta.originalLanguage,
     });
     if (siteSources.length > 0) {
       matchedSources.push(...siteSources);

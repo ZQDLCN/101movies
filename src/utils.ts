@@ -9,6 +9,33 @@ export function cn(...inputs: (string | false | null | undefined)[]): string {
   return inputs.filter(Boolean).join(" ");
 }
 
+export function applyIndicatorPosition(
+  el: HTMLElement,
+  transform: string,
+  animate: boolean,
+  widthPx?: number
+): void {
+  if (animate) {
+    el.classList.remove("is-no-transition");
+  } else {
+    el.classList.add("is-no-transition");
+  }
+  if (typeof widthPx === "number") {
+    el.style.width = `${widthPx}px`;
+  }
+  el.style.transform = transform;
+  if (!animate) {
+    void el.offsetWidth;
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        el.classList.remove("is-no-transition");
+      });
+    } else {
+      el.classList.remove("is-no-transition");
+    }
+  }
+}
+
 export function escapeHtml(str: string): string {
   return String(str)
     .replace(/&/g, "&amp;")

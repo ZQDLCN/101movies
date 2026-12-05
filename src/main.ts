@@ -4,7 +4,11 @@ import { getLang, setLang, t, type I18nKey, type UiLang } from "./i18n";
 import { icons } from "./icons";
 import { initRouter, remountCurrentRoute } from "./router";
 import { pullSyncState } from "./sync";
-import { kickIosStandaloneBlurFix, syncIosStandaloneViewport } from "./utils";
+import {
+  applyIndicatorPosition,
+  kickIosStandaloneBlurFix,
+  syncIosStandaloneViewport,
+} from "./utils";
 
 // Polyfill smooth-scroll options API on older Smart TV Chromium engines (WebOS / Tizen)
 if (typeof window !== "undefined") {
@@ -395,6 +399,7 @@ function bootstrap() {
   langToggle.appendChild(langIndicator);
 
   let currentPath = window.location.pathname || "/";
+  let navInitialized = false;
   let dragSuppressUntil = 0;
   const langBtns = new Map<UiLang, HTMLButtonElement>();
 
@@ -473,7 +478,7 @@ function bootstrap() {
   shell.append(bottomNavWrap, mainStage);
   rootEl.replaceChildren(shell);
 
-  function updateBottomNav() {
+  function updateBottomNav(animate = true) {
     const isPlayerPage = currentPath.startsWith("/player/");
     bottomNavWrap.style.display = isPlayerPage ? "none" : "";
     if (isPlayerPage) return;
@@ -492,10 +497,12 @@ function bootstrap() {
 
     bottomNav.setAttribute("aria-label", t("nav.aria"));
     indicator.classList.toggle("is-hidden", !hasActiveTab);
-    indicator.style.width = `${navTabWidth}px`;
-    indicator.style.transform = `translate3d(${
-      activeIndex * (navTabWidth + navTabGap)
-    }px, 0, 0)`;
+    applyIndicatorPosition(
+      indicator,
+      `translate3d(${activeIndex * (navTabWidth + navTabGap)}px, 0, 0)`,
+      animate,
+      navTabWidth
+    );
 
     linkEntries.forEach(({ a, labelEl, item }, idx) => {
       const isActive = hasActiveTab && idx === activeIndex;
@@ -509,7 +516,11 @@ function bootstrap() {
     const activeLang = getLang();
     const langIdx = activeLang === "zh" ? 1 : 0;
     langToggle.setAttribute("aria-label", t("lang.aria"));
-    langIndicator.style.transform = `translate3d(${langIdx * 46}px, 0, 0)`;
+    applyIndicatorPosition(
+      langIndicator,
+      `translate3d(${langIdx * 46}px, 0, 0)`,
+      animate
+    );
     LANG_OPTIONS.forEach((opt) => {
       const btn = langBtns.get(opt.id);
       if (!btn) return;
@@ -522,7 +533,7 @@ function bootstrap() {
 
   const handleViewportSync = () => {
     syncIosStandaloneViewport();
-    updateBottomNav();
+    updateBottomNav(false);
   };
   window.addEventListener("resize", handleViewportSync);
   window.addEventListener("orientationchange", () => {
@@ -542,7 +553,8 @@ function bootstrap() {
 
   initRouter(mainStage, (pathname) => {
     currentPath = pathname;
-    updateBottomNav();
+    updateBottomNav(navInitialized);
+    navInitialized = true;
     syncIosStandaloneViewport();
     void checkForNewBundle(currentPath);
     if (pathname === "/history" || pathname === "/saved" || pathname === "/watch-later") {

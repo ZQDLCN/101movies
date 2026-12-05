@@ -109,7 +109,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
 
   const codeRefreshBtn = document.createElement("button");
   codeRefreshBtn.type = "button";
-  codeRefreshBtn.className = "sync-choice-btn";
+  codeRefreshBtn.className = "sync-stop-btn";
   codeRefreshBtn.hidden = true;
   codeRefreshBtn.innerHTML = `<span class="sync-action-btn-inner">${t("sync.refreshCode")}</span>`;
 

@@ -1,5 +1,6 @@
 import {
   computeTitleMatchScore,
+  evaluateRegionMatch,
   evaluateYearMatch,
   generateZhTitleVariants,
   getFastProbeVodSites,
@@ -131,7 +132,9 @@ async function probeVodSiteForMedia(
   timeoutMs = 3200,
   isAnimation?: boolean,
   rawVodListCache?: Map<string, Promise<any | null>>,
-  budgetTracker?: { used: number; max: number }
+  budgetTracker?: { used: number; max: number },
+  originCountries?: string[],
+  originalLanguage?: string
 ): Promise<ProbeResult> {
   try {
     const data: any = await fetchRawVodListCached(
@@ -185,6 +188,17 @@ async function probeVodSiteForMedia(
       );
       if (titleScore < 140) continue;
 
+      if (
+        !evaluateRegionMatch(
+          originCountries,
+          originalLanguage,
+          item.vod_area,
+          item.vod_lang
+        ).compatible
+      ) {
+        continue;
+      }
+
       const seasonNumber =
         mediaType === "tv" ? parseSeasonInfo(vodName).seasonNumber || 1 : 1;
       if (
@@ -230,6 +244,8 @@ interface ProbeContext {
   preparedTargets: PreparedTargetTitle[];
   releaseYear: string;
   isAnimation?: boolean;
+  originCountries?: string[];
+  originalLanguage?: string;
 }
 
 function applyAvailabilityTitle(item: any, primaryZhTitle?: string): any {
@@ -294,6 +310,25 @@ async function prepareProbeContext(
     item.genre_ids.some((id: any) => Number(id) === 16)
       ? true
       : undefined;
+  const originCountrySet = new Set<string>();
+  let originalLanguage: string | undefined =
+    typeof item.original_language === "string" && item.original_language.trim()
+      ? item.original_language.trim().toLowerCase()
+      : undefined;
+  const addOriginCountries = (raw: unknown) => {
+    if (!Array.isArray(raw)) return;
+    for (const c of raw) {
+      const code =
+        typeof c === "string"
+          ? c
+          : c && typeof c === "object" && "iso_3166_1" in c
+          ? (c as { iso_3166_1?: unknown }).iso_3166_1
+          : "";
+      const up = String(code || "").trim().toUpperCase();
+      if (up) originCountrySet.add(up);
+    }
+  };
+  addOriginCountries(item.origin_country);
 
   // Only look up TMDB detail translations for the rare item lacking any CJK list title
   if (
@@ -311,6 +346,14 @@ async function prepareProbeContext(
       );
       if (metaRes.ok) {
         const metaData: any = await metaRes.json();
+        addOriginCountries(metaData?.origin_country);
+        addOriginCountries(metaData?.production_countries);
+        if (
+          typeof metaData?.original_language === "string" &&
+          metaData.original_language.trim()
+        ) {
+          originalLanguage = metaData.original_language.trim().toLowerCase();
+        }
         if (
           Array.isArray(metaData?.genres) &&
           metaData.genres.some((g: any) => Number(g?.id) === 16)
@@ -415,6 +458,9 @@ async function prepareProbeContext(
     preparedTargets: prepareTargetTitles(candidateTitles, type),
     releaseYear,
     isAnimation,
+    originCountries:
+      originCountrySet.size > 0 ? Array.from(originCountrySet) : undefined,
+    originalLanguage,
   };
 }
 
@@ -465,7 +511,11 @@ export async function checkMediaHasPlayableStreams(
       ctx.type,
       true,
       3200,
-      ctx.isAnimation
+      ctx.isAnimation,
+      undefined,
+      undefined,
+      ctx.originCountries,
+      ctx.originalLanguage
     );
     if (outcome === "hit") {
       available = true;
@@ -601,7 +651,9 @@ export async function filterItemsByServerAvailability(
             3200,
             ctx.isAnimation,
             rawVodListCache,
-            budgetTracker
+            budgetTracker,
+            ctx.originCountries,
+            ctx.originalLanguage
           );
           if (outcome === "hit") {
             pass1VerifiedCount++;
@@ -688,7 +740,9 @@ export async function filterItemsByServerAvailability(
             3200,
             ctx.isAnimation,
             rawVodListCache,
-            budgetTracker
+            budgetTracker,
+            ctx.originCountries,
+            ctx.originalLanguage
           );
           if (outcome === "hit") {
             pass2VerifiedCount++;
