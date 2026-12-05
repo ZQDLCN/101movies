@@ -2176,7 +2176,7 @@ svg {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .search-contact-heading {
@@ -2185,7 +2185,7 @@ svg {
   gap: 7px;
   font-size: 13px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .search-contact-icon {
@@ -2197,14 +2197,23 @@ svg {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   max-width: 100%;
 }
 
+@media (min-width: 480px) {
+  .search-contact-row {
+    padding-left: 34px;
+  }
+}
+
 .search-contact-email {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.25;
+  font-size: 14px;
   font-weight: 400;
-  color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
   text-decoration: none;
   letter-spacing: 0.01em;
   outline: none;
@@ -2214,12 +2223,12 @@ svg {
 
 @media (hover: hover) {
   .search-contact-email:hover {
-    color: rgba(255, 255, 255, 0.85);
+    color: rgba(255, 255, 255, 0.82);
   }
 }
 
 .search-contact-email:focus-visible {
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.82);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -2228,12 +2237,13 @@ svg {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border-radius: 9999px;
   border: 1px solid transparent;
   background-color: transparent;
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.76);
   cursor: pointer;
   flex-shrink: 0;
   outline: none;
@@ -2302,7 +2312,7 @@ svg {
   }
 
   .search-contact-email {
-    font-size: 13px;
+    font-size: 16px;
   }
 }
 
@@ -5478,7 +5488,7 @@ html.ios-standalone .modal-backdrop {
   }
 
   .search-contact-block > * + * {
-    margin-top: 8px;
+    margin-top: 10px;
   }
 
   .search-contact-heading > * + * {
@@ -5486,7 +5496,7 @@ html.ios-standalone .modal-backdrop {
   }
 
   .search-contact-row > * + * {
-    margin-left: 6px;
+    margin-left: 4px;
   }
 
   .top-bar-right > * + * {

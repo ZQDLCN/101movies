@@ -524,7 +524,7 @@ export function mount(container: HTMLElement): ViewCleanup {
 
       const copyInner = document.createElement("span");
       copyInner.className = "search-copy-btn-inner";
-      copyInner.innerHTML = icons.copy("", 14);
+      copyInner.innerHTML = icons.copy("", 16);
       copyBtn.appendChild(copyInner);
 
       copyBtn.addEventListener("click", () => {
@@ -533,7 +533,7 @@ export function mount(container: HTMLElement): ViewCleanup {
           copyBtn.classList.add("is-copied");
           copyBtn.setAttribute("aria-label", t("search.copied"));
           copyBtn.title = t("search.copied");
-          copyInner.innerHTML = icons.check("", 14);
+          copyInner.innerHTML = icons.check("", 16);
           if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
           copyFeedbackTimer = setTimeout(() => {
             copyFeedbackTimer = null;
@@ -541,7 +541,7 @@ export function mount(container: HTMLElement): ViewCleanup {
             copyBtn.classList.remove("is-copied");
             copyBtn.setAttribute("aria-label", t("search.copyEmailAria"));
             copyBtn.title = t("search.copyEmailAria");
-            copyInner.innerHTML = icons.copy("", 14);
+            copyInner.innerHTML = icons.copy("", 16);
           }, 1800);
         });
       });

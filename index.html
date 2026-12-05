@@ -19,6 +19,18 @@
           }
         } catch (e) {}
         if (typeof window.fetch !== "function") return;
+        window.__onBundleError = function () {
+          try {
+            var k = "__app_asset_reload_ts";
+            var last = Number(window.sessionStorage ? window.sessionStorage.getItem(k) : 0);
+            if (last && Date.now() - last < 15000) return;
+            if (window.sessionStorage) window.sessionStorage.setItem(k, String(Date.now()));
+            var sep = window.location.search ? "&" : "?";
+            window.location.replace(
+              window.location.pathname + window.location.search + sep + "_r=" + Date.now() + window.location.hash
+            );
+          } catch (e) {}
+        };
         var host = window.location.hostname;
         if (host === "localhost" || host === "127.0.0.1") return;
         try {
