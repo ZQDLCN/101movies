@@ -8,6 +8,7 @@ import { kickIosStandaloneBlurFix, syncIosStandaloneViewport } from "./utils";
 
 // Polyfill smooth-scroll options API on older Smart TV Chromium engines (WebOS / Tizen)
 if (typeof window !== "undefined") {
+  (window as any).__APP_BUILD__ = "2026-12-05-v2";
   const proto = Element.prototype;
   const origElScrollTo = proto.scrollTo;
   if (typeof origElScrollTo === "function") {
