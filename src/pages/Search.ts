@@ -28,15 +28,21 @@ let cachedSearchResults: MediaItem[] = [];
 let cachedPulse: PulseStats | null = null;
 let pulseFetchStarted = false;
 
-function formatCompactCount(val: number): string {
+function formatCompactParts(val: number): { num: string; unit: string } {
   const n = Math.max(0, Math.round(val));
   if (n >= 1_000_000) {
-    return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+    return {
+      num: (n / 1_000_000).toFixed(1).replace(/\.0$/, ""),
+      unit: "M",
+    };
   }
   if (n >= 1_000) {
-    return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+    return {
+      num: (n / 1_000).toFixed(1).replace(/\.0$/, ""),
+      unit: "K",
+    };
   }
-  return String(n);
+  return { num: String(n), unit: "" };
 }
 
 function copyTextWithFallback(text: string): Promise<boolean> {
@@ -461,23 +467,37 @@ export function mount(container: HTMLElement): ViewCleanup {
       )}</p><p class="empty-state-desc">${escapeHtml(t("search.noResultsDesc"))}</p>`;
     } else {
       const pulseWrap = document.createElement("div");
-      pulseWrap.className = "search-pulse-wrap";
+      pulseWrap.className = "search-pulse-card";
 
       if (cachedPulse && (cachedPulse.views > 0 || cachedPulse.visitors > 0)) {
+        const header = document.createElement("div");
+        header.className = "search-pulse-header";
+
         const eyebrow = document.createElement("div");
         eyebrow.className = "search-pulse-eyebrow";
         eyebrow.innerHTML = `<span class="search-pulse-dot" aria-hidden="true"></span><span>${escapeHtml(
           t("search.statsUpdated")
         )}</span>`;
 
+        const tag = document.createElement("span");
+        tag.className = "search-pulse-tag";
+        tag.textContent = t("search.statsTraffic");
+
+        header.append(eyebrow, tag);
+
         const metricsRow = document.createElement("div");
         metricsRow.className = "search-pulse-metrics";
 
+        const viewsParts = formatCompactParts(cachedPulse.views);
         const viewsStat = document.createElement("div");
         viewsStat.className = "search-pulse-stat";
         viewsStat.innerHTML = `<span class="search-pulse-num tabular-nums">${escapeHtml(
-          formatCompactCount(cachedPulse.views)
-        )}</span><span class="search-pulse-label">${escapeHtml(
+          viewsParts.num
+        )}${
+          viewsParts.unit
+            ? `<span class="search-pulse-unit">${escapeHtml(viewsParts.unit)}</span>`
+            : ""
+        }</span><span class="search-pulse-label">${escapeHtml(
           t("search.statsViews")
         )}</span>`;
 
@@ -485,70 +505,67 @@ export function mount(container: HTMLElement): ViewCleanup {
         statDivider.className = "search-pulse-divider";
         statDivider.setAttribute("aria-hidden", "true");
 
+        const visitorsParts = formatCompactParts(cachedPulse.visitors);
         const visitorsStat = document.createElement("div");
         visitorsStat.className = "search-pulse-stat";
         visitorsStat.innerHTML = `<span class="search-pulse-num tabular-nums">${escapeHtml(
-          formatCompactCount(cachedPulse.visitors)
-        )}</span><span class="search-pulse-label">${escapeHtml(
+          visitorsParts.num
+        )}${
+          visitorsParts.unit
+            ? `<span class="search-pulse-unit">${escapeHtml(visitorsParts.unit)}</span>`
+            : ""
+        }</span><span class="search-pulse-label">${escapeHtml(
           t("search.statsVisitors")
         )}</span>`;
 
         metricsRow.append(viewsStat, statDivider, visitorsStat);
-        pulseWrap.append(eyebrow, metricsRow);
+        pulseWrap.append(header, metricsRow);
       }
 
-      const contactBlock = document.createElement("div");
-      contactBlock.className = "search-contact-block";
+      const contactBtn = document.createElement("button");
+      contactBtn.type = "button";
+      contactBtn.className = "search-contact-btn";
+      contactBtn.setAttribute("aria-label", t("search.copyEmailAria"));
+      contactBtn.title = t("search.copyEmailAria");
+      contactBtn.tabIndex = 0;
 
-      const contactHeading = document.createElement("div");
-      contactHeading.className = "search-contact-heading";
-      contactHeading.innerHTML = `${icons.mail(
-        "search-contact-icon",
-        15
-      )}<span>${escapeHtml(t("search.contactTitle"))}</span>`;
+      const contactMain = document.createElement("span");
+      contactMain.className = "search-contact-main";
+      contactMain.innerHTML = icons.mail("search-contact-icon", 16);
 
-      const contactRow = document.createElement("div");
-      contactRow.className = "search-contact-row";
-
-      const emailLink = document.createElement("a");
-      emailLink.className = "search-contact-email";
-      emailLink.href = `mailto:${CONTACT_EMAIL}`;
-      emailLink.textContent = CONTACT_EMAIL;
-
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "search-copy-btn";
-      copyBtn.setAttribute("aria-label", t("search.copyEmailAria"));
-      copyBtn.title = t("search.copyEmailAria");
-      copyBtn.tabIndex = 0;
+      const contactText = document.createElement("span");
+      contactText.className = "search-contact-text";
+      contactText.textContent = CONTACT_EMAIL;
+      contactMain.appendChild(contactText);
 
       const copyInner = document.createElement("span");
       copyInner.className = "search-copy-btn-inner";
       copyInner.innerHTML = icons.copy("", 16);
-      copyBtn.appendChild(copyInner);
 
-      copyBtn.addEventListener("click", () => {
+      contactBtn.append(contactMain, copyInner);
+
+      contactBtn.addEventListener("click", () => {
         void copyTextWithFallback(CONTACT_EMAIL).then((ok) => {
           if (!ok || signal.aborted) return;
-          copyBtn.classList.add("is-copied");
-          copyBtn.setAttribute("aria-label", t("search.copied"));
-          copyBtn.title = t("search.copied");
+          contactBtn.classList.add("is-copied");
+          contactBtn.setAttribute("aria-label", t("search.copied"));
+          contactBtn.title = t("search.copied");
+          contactText.textContent = t("search.copied");
           copyInner.innerHTML = icons.check("", 16);
           if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
           copyFeedbackTimer = setTimeout(() => {
             copyFeedbackTimer = null;
             if (signal.aborted) return;
-            copyBtn.classList.remove("is-copied");
-            copyBtn.setAttribute("aria-label", t("search.copyEmailAria"));
-            copyBtn.title = t("search.copyEmailAria");
+            contactBtn.classList.remove("is-copied");
+            contactBtn.setAttribute("aria-label", t("search.copyEmailAria"));
+            contactBtn.title = t("search.copyEmailAria");
+            contactText.textContent = CONTACT_EMAIL;
             copyInner.innerHTML = icons.copy("", 16);
           }, 1800);
         });
       });
 
-      contactRow.append(emailLink, copyBtn);
-      contactBlock.append(contactHeading, contactRow);
-      pulseWrap.appendChild(contactBlock);
+      pulseWrap.appendChild(contactBtn);
       emptyWrap.appendChild(pulseWrap);
     }
     stage.replaceChildren(emptyWrap);
