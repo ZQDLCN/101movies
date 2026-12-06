@@ -8,9 +8,10 @@ Lightweight movie and TV browser with an HLS player built in Vanilla TypeScript 
 
 * Browse trending titles, yearly rankings, and search via TMDB
 * Play HLS streams with keyboard and TV remote navigation (Samsung Tizen 4.0 / Chromium 56 compatible)
+* Strips spliced video ads directly out of HLS streams (the filter is kept private so upstream sources do not patch around it, and it works on our demo website)
 * Sync watch history and saved lists across devices with a temporary 4 digit code, no account needed
 * Optional fullscreen AI upscaling on desktop (WebGPU / WebGL2)
-* No ads, no analytics, no tracking
+* No popups, no analytics, no tracking
 
 ![101Movies Social Preview](public/og-image.png)
 
