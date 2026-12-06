@@ -550,6 +550,10 @@ export async function filterItemsByServerAvailability(
   // Strict Cloudflare subrequest budget: max 32 out of 50 (reserving room for TMDB & redirects)
   const maxAvailableItems = 20;
   let availableCount = 0;
+  // Cached lower-ranked hits must not displace earlier, unprobed candidates.
+  const hasEnoughResultsBefore = (idx: number) =>
+    availableCount >= maxAvailableItems &&
+    results.slice(0, idx).filter(Boolean).length >= maxAvailableItems;
 
   const now = Date.now();
   const uncachedItems: { idx: number; item: any }[] = [];
@@ -570,7 +574,7 @@ export async function filterItemsByServerAvailability(
     uncachedItems.push({ idx, item });
   }
 
-  if (availableCount >= maxAvailableItems || uncachedItems.length === 0) {
+  if (uncachedItems.length === 0 || hasEnoughResultsBefore(uncachedItems[0].idx)) {
     return results.filter(Boolean).slice(0, maxAvailableItems);
   }
 
@@ -587,6 +591,7 @@ export async function filterItemsByServerAvailability(
         const pos = ctxCursor++;
         if (pos >= uncachedItems.length) break;
         const { idx, item } = uncachedItems[pos];
+        if (hasEnoughResultsBefore(idx)) break;
         const ctx = await prepareProbeContext(
           idx,
           item,
@@ -627,18 +632,18 @@ export async function filterItemsByServerAvailability(
   if (
     pass1Site &&
     pass1Limit > 0 &&
-    remainingForProbes > 0 &&
-    availableCount < maxAvailableItems
+    remainingForProbes > 0
   ) {
     let pass1Cursor = 0;
     const workers = Array.from(
       { length: Math.min(concurrency, pass1Limit) },
       async () => {
         while (true) {
-          if (availableCount >= maxAvailableItems || pass1BailOut) break;
+          if (pass1BailOut) break;
           const pos = pass1Cursor++;
           if (pos >= pass1Limit) break;
           const ctx = preparedContexts[pos];
+          if (hasEnoughResultsBefore(ctx.idx)) break;
           pass1AttemptedIndices.add(ctx.idx);
 
           const outcome = await probeVodSiteForMedia(
@@ -710,7 +715,6 @@ export async function filterItemsByServerAvailability(
   if (
     pass2Site &&
     pass1Misses.length > 0 &&
-    availableCount < maxAvailableItems &&
     budgetTracker.used < budgetTracker.max
   ) {
     pass1Misses.sort((a, b) => a.ctx.idx - b.ctx.idx);
@@ -719,10 +723,10 @@ export async function filterItemsByServerAvailability(
       { length: Math.min(concurrency, pass1Misses.length) },
       async () => {
         while (true) {
-          if (availableCount >= maxAvailableItems) break;
           const pos = pass2Cursor++;
           if (pos >= pass1Misses.length) break;
           const { ctx, pass1VerifiedMiss, pass1Truncated } = pass1Misses[pos];
+          if (hasEnoughResultsBefore(ctx.idx)) break;
 
           const pass2Query = pass1Truncated
             ? buildYearQualifiedQuery(ctx.primaryQuery, ctx.releaseYear)
