@@ -26,6 +26,7 @@ import {
 } from "./functions/_shared/syncService";
 import {
   handleVodProxyRequest,
+  isBlockedSegmentPath,
   validateProxyTargetUrl,
 } from "./functions/_shared/vodProxy";
 import {
@@ -396,7 +397,7 @@ async function startServer() {
     const reqOrigin = `${proto}://${host}`;
     const targetUrl =
       typeof req.query.url === "string" ? req.query.url.trim() : "";
-    const mode = req.query.mode === "full" ? "full" : "manifest";
+    const mode = "manifest";
     const signingSecret = getVodProxySigningSecret(process.env);
 
     if (req.query.sign === "1") {
@@ -406,6 +407,12 @@ async function startServer() {
           .status(400)
           .set("Cache-Control", "no-store")
           .json({ error: validation.reason });
+      }
+      if (isBlockedSegmentPath(validation.url.pathname.toLowerCase())) {
+        return res
+          .status(403)
+          .set("Cache-Control", "no-store")
+          .json({ error: "Segment proxying disabled" });
       }
       const signer = await createVodProxySigner(signingSecret);
       const signedUrl = signer
@@ -422,6 +429,7 @@ async function startServer() {
       rangeHeader: req.get("range") || null,
       timeoutMs: 12000,
       mode,
+      manifestOnlyEnforced: true,
       signingSecret,
     });
 

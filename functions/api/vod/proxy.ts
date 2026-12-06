@@ -2,11 +2,11 @@ import {
   buildForbiddenResponse,
   evaluateSameOriginGuard,
   isAllowedOrigin,
-  isBackupOrPreviewHost,
 } from "../../_shared/apiGuard";
 import {
   buildProxyCorsHeaders,
   handleVodProxyRequest,
+  isBlockedSegmentPath,
   validateProxyTargetUrl,
 } from "../../_shared/vodProxy";
 import {
@@ -18,7 +18,7 @@ import {
 
 export const onRequestGet: PagesFunction = async (context) => {
   const reqUrl = new URL(context.request.url);
-  const manifestOnlyEnforced = isBackupOrPreviewHost(reqUrl);
+  const manifestOnlyEnforced = true;
   const signingSecret = getVodProxySigningSecret(
     context.env as Record<string, any>
   );
@@ -40,10 +40,17 @@ export const onRequestGet: PagesFunction = async (context) => {
         },
       });
     }
-    const effectiveMode =
-      !manifestOnlyEnforced && reqUrl.searchParams.get("mode") === "full"
-        ? "full"
-        : "manifest";
+    if (isBlockedSegmentPath(validation.url.pathname.toLowerCase())) {
+      return new Response(JSON.stringify({ error: "Segment proxying disabled" }), {
+        status: 403,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          ...buildProxyCorsHeaders(guard.corsOrigin),
+        },
+      });
+    }
+    const effectiveMode = "manifest";
     const signer = await createVodProxySigner(signingSecret);
     const signedUrl = signer
       ? await signer.signExactUrl(targetUrl, effectiveMode)
@@ -83,7 +90,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     reqOrigin: reqUrl.origin,
     allowedCorsOrigin,
     rangeHeader: context.request.headers.get("Range"),
-    mode: reqUrl.searchParams.get("mode") === "full" ? "full" : "manifest",
+    mode: "manifest",
     manifestOnlyEnforced,
     signingSecret,
   });

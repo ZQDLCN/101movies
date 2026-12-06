@@ -62,6 +62,19 @@ const ALLOWED_MEDIA_MIME_TYPES = new Set([
 ]);
 
 const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024;
+const MAX_KEY_BYTES = 4096;
+
+export function isBlockedSegmentPath(pathLower: string): boolean {
+  if (pathLower.includes(".m3u8") || pathLower.endsWith(".key")) return false;
+  return (
+    pathLower.endsWith(".ts") ||
+    pathLower.endsWith(".m4s") ||
+    pathLower.endsWith(".mp4") ||
+    pathLower.endsWith(".aac") ||
+    pathLower.endsWith(".mkv") ||
+    pathLower.endsWith(".webm")
+  );
+}
 
 async function readResponseBytesWithLimit(
   res: Response,
@@ -592,12 +605,22 @@ export async function handleVodProxyRequest(
 
   try {
     const initialPathLower = validation.url.pathname.toLowerCase();
+    if (opts.manifestOnlyEnforced && isBlockedSegmentPath(initialPathLower)) {
+      return new Response("Segment proxying disabled", {
+        status: 403,
+        headers: corsHeaders,
+      });
+    }
     const upstreamHeaders: Record<string, string> = {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       Accept: "*/*",
     };
-    if (opts.rangeHeader && !initialPathLower.includes(".m3u8")) {
+    if (
+      opts.rangeHeader &&
+      !opts.manifestOnlyEnforced &&
+      !initialPathLower.includes(".m3u8")
+    ) {
       upstreamHeaders["Range"] = opts.rangeHeader;
     }
 
@@ -750,7 +773,10 @@ export async function handleVodProxyRequest(
       const isKeyPath =
         initialPathLower.endsWith(".key") || finalPathLower.endsWith(".key");
       const isShortKey = buf.byteLength > 0 && buf.byteLength <= 64;
-      if (!isKeyPath && !isShortKey) {
+      if (
+        (!isKeyPath && !isShortKey) ||
+        (opts.manifestOnlyEnforced && buf.byteLength > MAX_KEY_BYTES)
+      ) {
         return new Response("Unsupported text proxy payload", {
           status: 415,
           headers: corsHeaders,
@@ -784,20 +810,46 @@ export async function handleVodProxyRequest(
     }
 
     if (opts.manifestOnlyEnforced) {
-      const isKeyRequest =
-        initialPathLower.endsWith(".key") || finalPathLower.endsWith(".key");
-      const contentLenHeader = upstream.headers.get("content-length");
-      const contentLen = contentLenHeader ? Number(contentLenHeader) : NaN;
-      const isSmallKey = Number.isFinite(contentLen) && contentLen > 0 && contentLen <= 64;
-      if (!isKeyRequest && !isSmallKey) {
+      if (isBlockedSegmentPath(finalPathLower)) {
         try {
           await upstream.body?.cancel();
         } catch {}
-        return new Response("Segment proxying disabled on backup origin", {
+        return new Response("Segment proxying disabled", {
           status: 403,
           headers: corsHeaders,
         });
       }
+      const isKeyRequest =
+        initialPathLower.endsWith(".key") || finalPathLower.endsWith(".key");
+      const maxAllowedBytes = isKeyRequest ? MAX_KEY_BYTES : 64;
+      const contentLenHeader = upstream.headers.get("content-length");
+      const contentLen = contentLenHeader ? Number(contentLenHeader) : NaN;
+      if (Number.isFinite(contentLen) && contentLen > maxAllowedBytes) {
+        try {
+          await upstream.body?.cancel();
+        } catch {}
+        return new Response("Segment proxying disabled", {
+          status: 403,
+          headers: corsHeaders,
+        });
+      }
+      const keyBuf = await readResponseBytesWithLimit(upstream, maxAllowedBytes);
+      if (!keyBuf || keyBuf.byteLength === 0) {
+        return new Response("Segment proxying disabled", {
+          status: 403,
+          headers: corsHeaders,
+        });
+      }
+      const keyHeaders = new Headers(corsHeaders);
+      if (contentType) keyHeaders.set("Content-Type", contentType);
+      keyHeaders.set("Content-Length", String(keyBuf.byteLength));
+      if (upstream.status === 200) {
+        keyHeaders.set("Cache-Control", "public, max-age=3600");
+      }
+      return new Response(keyBuf, {
+        status: upstream.status,
+        headers: keyHeaders,
+      });
     }
 
     const responseHeaders = new Headers(corsHeaders);

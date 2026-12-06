@@ -4,7 +4,6 @@ import {
   buildVodProxyUrl,
   getBackupVodProxyUrl,
   isBackupApiActive,
-  isManifestOnlyBackupActive,
   signVodProxyUrl,
 } from "../api";
 import { stripM3u8Ads } from "../m3u8Filter";
@@ -331,34 +330,27 @@ export function createHlsPlayer(
     !normalizedSrc.toLowerCase().includes(".m3u8");
   const alreadyProxied = normalizedSrc.startsWith("/api/vod/proxy");
 
-  let useProxy = Boolean(options.forceProxy);
+  let useManifestProxy = Boolean(options.forceProxy) && !isMp4;
   const useHttpManifestProxy =
-    !useProxy && allowProxyFallback && isHttpOnHttps && !isMp4;
+    !useManifestProxy && allowProxyFallback && isHttpOnHttps && !isMp4;
   let useBackupManifest = false;
   let useBackupProxy = false;
   let useDirectNativeHls = false;
   let triedDirectCors = false;
-  let triedFullProxy = useProxy;
   let triedBackupManifest = false;
   let triedBackupProxy = false;
   let triedDirectNative = false;
 
   const getEffectiveSrc = () => {
     if (useBackupProxy) {
-      const backupUrl = getBackupVodProxyUrl(
-        normalizedSrc,
-        useProxy ? "full" : "manifest"
-      );
+      const backupUrl = getBackupVodProxyUrl(normalizedSrc, "manifest");
       if (backupUrl) return backupUrl;
     }
-    if (useProxy) {
-      return buildVodProxyUrl(normalizedSrc, "full");
-    }
-    if (useHttpManifestProxy) {
+    if ((useManifestProxy || useHttpManifestProxy) && !isMp4) {
       return buildVodProxyUrl(normalizedSrc, "manifest");
     }
     if (isHttpOnHttps) {
-      return allowProxyFallback
+      return allowProxyFallback && !isMp4
         ? buildVodProxyUrl(normalizedSrc, "manifest")
         : normalizedSrc.replace(/^http:\/\//i, "https://");
     }
@@ -567,7 +559,6 @@ export function createHlsPlayer(
         if (destroyed) return;
         if (
           !triedDirectCors &&
-          !useProxy &&
           !isHttpOnHttps &&
           !alreadyProxied
         ) {
@@ -577,16 +568,7 @@ export function createHlsPlayer(
           void startPlayback();
           return;
         }
-        if (isManifestOnlyBackupActive()) {
-          disableUpscale();
-          return;
-        }
-        if (useProxy) return;
-        pendingSeek = video.currentTime || pendingSeek;
-        useProxy = true;
-        triedFullProxy = true;
-        video.crossOrigin = "anonymous";
-        void startPlayback();
+        disableUpscale();
       },
       onDisable: () => {
         if (!destroyed && isUpscaleMode) {
@@ -699,7 +681,7 @@ export function createHlsPlayer(
         triedDirectNative = true;
         pendingSeek = video.currentTime || pendingSeek;
         useDirectNativeHls = true;
-        useProxy = false;
+        useManifestProxy = false;
         useBackupManifest = false;
         void startPlayback();
       } else if (
@@ -714,18 +696,7 @@ export function createHlsPlayer(
         pendingSeek = video.currentTime || pendingSeek;
         useBackupManifest = true;
         useDirectNativeHls = false;
-        useProxy = false;
-        void startPlayback();
-      } else if (
-        !triedFullProxy &&
-        allowProxyFallback &&
-        !isManifestOnlyBackupActive()
-      ) {
-        triedFullProxy = true;
-        pendingSeek = video.currentTime || pendingSeek;
-        useProxy = true;
-        useDirectNativeHls = false;
-        useBackupManifest = false;
+        useManifestProxy = false;
         void startPlayback();
       } else {
         options.onError?.();
@@ -853,22 +824,23 @@ export function createHlsPlayer(
         if (destroyed || gen !== playbackGen || !data.fatal) return;
         if (
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
-          !useProxy &&
-          allowProxyFallback &&
-          !isManifestOnlyBackupActive()
+          data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR &&
+          !useManifestProxy &&
+          !isMp4 &&
+          !alreadyProxied &&
+          allowProxyFallback
         ) {
           pendingSeek = video.currentTime || pendingSeek;
           destroyHlsInstance();
-          useProxy = true;
-          triedFullProxy = true;
+          useManifestProxy = true;
           void startPlayback();
         } else if (
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
-          (useProxy || useHttpManifestProxy || effectiveSrc.includes("/api/vod/proxy")) &&
+          (useManifestProxy || useHttpManifestProxy || effectiveSrc.includes("/api/vod/proxy")) &&
           !useBackupProxy &&
           !triedBackupProxy &&
           !isBackupApiActive() &&
-          getBackupVodProxyUrl(normalizedSrc, useProxy ? "full" : "manifest")
+          getBackupVodProxyUrl(normalizedSrc, "manifest")
         ) {
           pendingSeek = video.currentTime || pendingSeek;
           destroyHlsInstance();
@@ -904,7 +876,7 @@ export function createHlsPlayer(
         ? normalizedSrc
         : backupManifestUrl
         ? backupManifestUrl
-        : useProxy || alreadyProxied
+        : useManifestProxy || alreadyProxied
         ? effectiveSrc
         : buildVodProxyUrl(normalizedSrc, "manifest");
       const resolvedNativeSrc = rawNativeSrc.includes("/api/vod/proxy")

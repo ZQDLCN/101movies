@@ -194,16 +194,14 @@ export function getBackupVodProxyUrl(
 
 export function buildVodProxyUrl(
   targetUrl: string,
-  mode: "full" | "manifest" = "manifest"
+  _mode: "full" | "manifest" = "manifest"
 ): string {
   if (isBackupApiActive()) {
-    const backupProxyUrl = getBackupVodProxyUrl(targetUrl, mode);
+    const backupProxyUrl = getBackupVodProxyUrl(targetUrl, "manifest");
     if (backupProxyUrl) return backupProxyUrl;
   }
   const encoded = encodeURIComponent(targetUrl);
-  return mode === "full"
-    ? `/api/vod/proxy?mode=full&url=${encoded}`
-    : `/api/vod/proxy?mode=manifest&url=${encoded}`;
+  return `/api/vod/proxy?mode=manifest&url=${encoded}`;
 }
 
 export async function signVodProxyUrl(

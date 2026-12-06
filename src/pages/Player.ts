@@ -1,6 +1,5 @@
 import {
   api,
-  isManifestOnlyBackupActive,
   prewarmStreamManifests,
 } from "../api";
 import {
@@ -430,7 +429,6 @@ export function mount(
 
   let hlsController: HlsPlayerController | null = null;
   let currentPlayedUrl = "";
-  let proxyFallbackPass = false;
   let triedServerIndices = new Set<number>();
   let failoverStartServerIndex = 0;
   let renderedHeroKey = "";
@@ -1166,7 +1164,6 @@ export function mount(
     if (!targetServer) return;
 
     if (!preserveFailover) {
-      proxyFallbackPass = false;
       triedServerIndices.clear();
       failoverStartServerIndex = serverIdx;
     }
@@ -1308,29 +1305,6 @@ export function mount(
         );
         return;
       }
-    }
-
-    if (!proxyFallbackPass && !isManifestOnlyBackupActive() && sources.length > 1) {
-      proxyFallbackPass = true;
-      triedServerIndices.clear();
-      const restartIdx =
-        failoverStartServerIndex >= 0 && failoverStartServerIndex < sources.length
-          ? failoverStartServerIndex
-          : 0;
-      const nextSeasonIdx = resolveTargetSeasonIndex(
-        sources[restartIdx],
-        currentSeasonNum,
-        activeSeasonIndex
-      );
-      const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
-      serverPage = findPageForSourceIndex(pages, restartIdx);
-      startPlaybackWithProgress(
-        restartIdx,
-        nextSeasonIdx,
-        activeEpisodeIndex,
-        currentVideoTime,
-        true
-      );
     }
   }
 
@@ -1587,11 +1561,9 @@ export function mount(
     const isPlayerMounted = Boolean(isPlaying && derived.activeStreamUrl);
     syncNowPlayingBadge(isPlayerMounted);
 
-    // Playing state: maintain active HLS video instance unless URL or proxy pass changed
+    // Playing state: maintain active HLS video instance unless URL changed
     if (isPlayerMounted && derived.activeStreamUrl) {
-      const nextPlayedKey = `${derived.activeStreamUrl}|${
-        proxyFallbackPass ? "proxy" : "direct"
-      }`;
+      const nextPlayedKey = derived.activeStreamUrl;
       if (hlsController && currentPlayedUrl === nextPlayedKey) {
         syncDanmakuForCurrentPlayback();
         return;
@@ -1620,7 +1592,6 @@ export function mount(
         isDanmakuAllowed: isDanmakuAllowedNow,
         onToggleDanmaku: toggleDanmaku,
         allowProxyFallback: sources.length <= 1,
-        forceProxy: proxyFallbackPass,
         onTimeUpdate: handleTimeUpdate,
         onPersistProgress: (ct, dur) => savePlaybackProgress(ct, dur, false),
         onEnded: handleVideoEnded,

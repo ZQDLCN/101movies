@@ -3,7 +3,6 @@ import {
   buildForbiddenResponse,
   evaluateSameOriginGuard,
   isAllowedOrigin,
-  isBackupOrPreviewHost,
   isLocalDevHost,
   isOgApiPath,
   isVodProxyApiPath,
@@ -137,7 +136,7 @@ export const onRequest: PagesFunction = async (context) => {
         signedVodAllowed = await verifyVodProxySignature(
           url,
           signingSecret,
-          isBackupOrPreviewHost(url)
+          true
         );
       }
       if (!signedVodAllowed) {
