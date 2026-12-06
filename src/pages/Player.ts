@@ -42,6 +42,27 @@ import type { ViewCleanup } from "./Home";
 
 // VOD search APIs responding >= 2500ms indicate high latency; PHP search APIs under 2.5s often still deliver fast CDN segments
 const HIGH_PING_THRESHOLD_MS = 2500;
+const AUTO_NEXT_STORAGE_KEY = "auto_next_enabled";
+
+function readAutoNextPreference(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage?.getItem(AUTO_NEXT_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeAutoNextPreference(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (enabled) {
+      window.localStorage?.setItem(AUTO_NEXT_STORAGE_KEY, "1");
+    } else {
+      window.localStorage?.removeItem(AUTO_NEXT_STORAGE_KEY);
+    }
+  } catch {}
+}
 
 export type EpisodeLayoutMode = "compact" | "medium" | "list";
 
@@ -431,6 +452,7 @@ export function mount(
   let danmakuPrefEnabled = desktopDanmakuSupported
     ? readDanmakuPreference()
     : false;
+  let autoNextEnabled = readAutoNextPreference();
   let danmakuFetchController: AbortController | null = null;
   let loadedDanmakuKey = "";
   let loadedDanmakuComments: DanmakuTuple[] = [];
@@ -1348,6 +1370,44 @@ export function mount(
     savePlaybackProgress(currentTime, duration, false);
   }
 
+  function handleVideoEnded() {
+    if (
+      signal.aborted ||
+      !isPlaying ||
+      !autoNextEnabled ||
+      activeServerIndex === null
+    ) {
+      return;
+    }
+    const derived = getDerivedState();
+    if (!derived.activeServer) return;
+
+    const activeServerSeasons = derived.activeServer.seasons || [];
+    const activeServerEpisodes = derived.activeServerSeasonGroup
+      ? derived.activeServerSeasonGroup.episodes
+      : derived.activeServer.episodes || [];
+
+    if (derived.activeEpisodeIndexClamped + 1 < activeServerEpisodes.length) {
+      startPlaybackWithProgress(
+        activeServerIndex,
+        derived.activeServerSafeSeasonIdx,
+        derived.activeEpisodeIndexClamped + 1,
+        0
+      );
+    } else if (
+      derived.activeServerSafeSeasonIdx + 1 < activeServerSeasons.length &&
+      activeServerSeasons[derived.activeServerSafeSeasonIdx + 1].episodes.length >
+        0
+    ) {
+      startPlaybackWithProgress(
+        activeServerIndex,
+        derived.activeServerSafeSeasonIdx + 1,
+        0,
+        0
+      );
+    }
+  }
+
   function applyDetectedQuality(sourceId: string, q: string) {
     if (detectedQualities[sourceId] === q) return;
     detectedQualities[sourceId] = q;
@@ -1542,6 +1602,7 @@ export function mount(
         forceProxy: proxyFallbackPass,
         onTimeUpdate: handleTimeUpdate,
         onPersistProgress: (ct, dur) => savePlaybackProgress(ct, dur, false),
+        onEnded: handleVideoEnded,
         onError: handleStreamError,
         onQualityDetected: (q) => {
           if (signal.aborted || !derived.activeServer) return;
@@ -2230,6 +2291,40 @@ export function mount(
 
         const headerActions = document.createElement("div");
         headerActions.className = "episodes-popover-actions";
+
+        if (
+          !isManualPickerOpen &&
+          (derived.episodes.length > 1 || derived.hasMultipleSeasons)
+        ) {
+          const autoNextBtn = document.createElement("button");
+          autoNextBtn.type = "button";
+          autoNextBtn.dataset.epAutoNext = "true";
+          autoNextBtn.className = autoNextEnabled
+            ? "episodes-popover-action episodes-popover-action--pill is-active"
+            : "episodes-popover-action episodes-popover-action--pill";
+          const autoNextAria = autoNextEnabled
+            ? t("player.autoNextAriaOn")
+            : t("player.autoNextAriaOff");
+          autoNextBtn.setAttribute("aria-label", autoNextAria);
+          autoNextBtn.setAttribute("aria-pressed", String(autoNextEnabled));
+          autoNextBtn.title = autoNextAria;
+          autoNextBtn.innerHTML = `<span class="popover-icon-inner">${icons.skipForward(
+            "",
+            13
+          )}<span>${escapeHtml(t("player.autoNext"))}</span></span>`;
+          autoNextBtn.addEventListener("click", () => {
+            const wasFocused = document.activeElement === autoNextBtn;
+            autoNextEnabled = !autoNextEnabled;
+            writeAutoNextPreference(autoNextEnabled);
+            renderActionsRight();
+            if (wasFocused) {
+              actionsRightEl
+                .querySelector<HTMLElement>("[data-ep-auto-next]")
+                ?.focus({ preventScroll: true });
+            }
+          });
+          headerActions.appendChild(autoNextBtn);
+        }
 
         if (canReverseSort) {
           const sortBtn = document.createElement("button");

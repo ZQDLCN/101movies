@@ -41,18 +41,44 @@ jobs:
             const sinceDate = new Date(untilDate.getTime() - 6 * 24 * 3600 * 1000);
             const since = sinceDate.toISOString().slice(0, 10);
             const until = untilDate.toISOString().slice(0, 10);
+            const dtSince = since + "T00:00:00Z";
+            const dtUntil = new Date(untilDate.getTime() + 24 * 3600 * 1000).toISOString().slice(0, 10) + "T00:00:00Z";
 
-            const query = `query($zoneTag: string!, $since: Date!, $until: Date!) {
+            const query = `query($zoneTag: string!, $since: Date!, $until: Date!, $dtSince: Time!, $dtUntil: Time!) {
               viewer {
                 zones(filter: { zoneTag: $zoneTag }) {
-                  daily: httpRequests1dGroups(
+                  uniques7d: httpRequests1dGroups(
+                    limit: 1,
+                    filter: { date_geq: $since, date_leq: $until }
+                  ) {
+                    uniq { uniques }
+                  }
+                  daysPresent: httpRequests1dGroups(
                     limit: 7,
                     orderBy: [date_DESC],
                     filter: { date_geq: $since, date_leq: $until }
                   ) {
                     dimensions { date }
-                    sum { pageViews }
-                    uniq { uniques }
+                  }
+                  viewsClean: httpRequestsAdaptiveGroups(
+                    limit: 1,
+                    filter: {
+                      datetime_geq: $dtSince,
+                      datetime_lt: $dtUntil,
+                      requestSource: "eyeball",
+                      clientRequestHTTPMethodName: "GET",
+                      edgeResponseStatus: 200,
+                      edgeResponseContentTypeName: "html",
+                      verifiedBotCategory: "",
+                      userAgentBrowser_notin: ["Curl", "ChromeHeadless", "GoogleBot", "TwitterBot", "Facebook", "Instagram", "BingBot", "BaiduSpider", "YandexBot", "DuckDuckBot", "AppleBot"],
+                      AND: [
+                        { clientRequestPath_notlike: "%.%" },
+                        { clientRequestPath_notlike: "/api/%" },
+                        { clientRequestPath_notlike: "/assets/%" }
+                      ]
+                    }
+                  ) {
+                    count
                   }
                 }
               }
@@ -64,23 +90,24 @@ jobs:
                 Authorization: `Bearer ${token}`,
                 "Content-Type": "application/json",
               },
-              body: JSON.stringify({ query, variables: { zoneTag: zoneId, since, until } }),
+              body: JSON.stringify({ query, variables: { zoneTag: zoneId, since, until, dtSince, dtUntil } }),
             });
             const json = await res.json();
-            const rows = json?.data?.viewer?.zones?.[0]?.daily || [];
-            if (!Array.isArray(rows) || rows.length === 0) {
-              throw new Error("No Cloudflare analytics rows returned: " + JSON.stringify(json));
+            if (Array.isArray(json?.errors) && json.errors.length > 0) {
+              throw new Error("Cloudflare GraphQL errors: " + JSON.stringify(json.errors));
             }
-            let views = 0;
-            let visitors = 0;
-            for (const row of rows) {
-              views += Number(row?.sum?.pageViews || 0);
-              visitors += Number(row?.uniq?.uniques || 0);
+            const zone = json?.data?.viewer?.zones?.[0];
+            const daysPresent = zone?.daysPresent || [];
+            const days = Array.isArray(daysPresent) ? daysPresent.length : 0;
+            const visitors = Number(zone?.uniques7d?.[0]?.uniq?.uniques || 0);
+            const views = Number(zone?.viewsClean?.[0]?.count || 0);
+            if (days === 0 || (views === 0 && visitors === 0)) {
+              throw new Error("No Cloudflare analytics rows returned: " + JSON.stringify(json));
             }
             const nextPayload = {
               views,
               visitors,
-              days: rows.length,
+              days,
               updatedAt: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
             };
             fs.writeFileSync(path, JSON.stringify(nextPayload, null, 2) + "\n", "utf8");

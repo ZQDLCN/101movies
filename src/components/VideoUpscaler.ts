@@ -12,11 +12,33 @@ declare global {
   }
 }
 
+export const UPSCALE_STORAGE_KEY = "upscale_enabled";
+
 const WEBSR_SCRIPT_URL = "/upscaler/websr.js";
 const WEBSR_WEBGL_SCRIPT_URL = "/upscaler/websr-webgl.js";
 
 const scriptPromises = new Map<string, Promise<void>>();
 const weightPromises = new Map<string, Promise<unknown>>();
+
+export function readUpscalePreference(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage?.getItem(UPSCALE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeUpscalePreference(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (enabled) {
+      window.localStorage?.setItem(UPSCALE_STORAGE_KEY, "1");
+    } else {
+      window.localStorage?.removeItem(UPSCALE_STORAGE_KEY);
+    }
+  } catch {}
+}
 
 const UNSUPPORTED_UA_RE =
   /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle|Tizen|Web0S|WebOS|SmartTV|SMART-TV|BRAVIA|AFT|FireTV|Roku|Viera|NetCast|HbbTV|AppleTV|Xbox|PlayStation|Nintendo|CrKey/i;

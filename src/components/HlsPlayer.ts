@@ -21,7 +21,9 @@ import {
 import {
   createVideoUpscaler,
   isDesktopUpscaleSupported,
+  readUpscalePreference,
   VideoUpscalerController,
+  writeUpscalePreference,
 } from "./VideoUpscaler";
 
 declare global {
@@ -258,6 +260,7 @@ export interface HlsPlayerOptions {
   forceProxy?: boolean;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPersistProgress?: (currentTime: number, duration: number) => void;
+  onEnded?: () => void;
   onError?: () => void;
   onQualityDetected?: (quality: string) => void;
 }
@@ -305,8 +308,9 @@ export function createHlsPlayer(
   let danmaku: DanmakuOverlayController | null = null;
   let controls: PlayerControlsController | null = null;
   const desktopDanmaku = isDesktopDanmakuSupported();
+  const desktopUpscale = isDesktopUpscaleSupported();
   let danmakuActive = Boolean(options.danmakuEnabled);
-  let isUpscaleMode = false;
+  let isUpscaleMode = desktopUpscale ? readUpscalePreference() : false;
   let isContainerFullscreen = false;
   let exitingAllFullscreen = false;
 
@@ -366,6 +370,8 @@ export function createHlsPlayer(
     (document as any).mozFullScreenElement ||
     (document as any).msFullscreenElement ||
     null;
+
+  isContainerFullscreen = getFullscreenElement() === container;
 
   const exitCurrentFullscreen = () => {
     if (document.exitFullscreen) {
@@ -525,9 +531,11 @@ export function createHlsPlayer(
   const toggleUpscale = () => {
     if (destroyed || !upscaler) return;
     if (isUpscaleMode) {
+      writeUpscalePreference(false);
       disableUpscale();
     } else {
       isUpscaleMode = true;
+      writeUpscalePreference(true);
       upscaler.setEnabled(true);
       controls?.syncState();
     }
@@ -541,11 +549,11 @@ export function createHlsPlayer(
     });
   }
 
-  if (isDesktopUpscaleSupported()) {
+  if (desktopUpscale) {
     upscaler = createVideoUpscaler({
       container,
       video,
-      initialEnabled: false,
+      initialEnabled: isUpscaleMode,
       isAnimation: Boolean(options.isAnimation),
       onActiveChange: (active) => {
         container.classList.toggle("is-upscaling", active && isUpscaleMode);
@@ -956,6 +964,15 @@ export function createHlsPlayer(
     () => {
       if (!destroyed && video.currentTime > 0) {
         options.onPersistProgress?.(video.currentTime, video.duration || 0);
+      }
+    },
+    { signal }
+  );
+  video.addEventListener(
+    "ended",
+    () => {
+      if (!destroyed) {
+        options.onEnded?.();
       }
     },
     { signal }

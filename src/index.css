@@ -3853,11 +3853,24 @@ svg {
   transition: background-color 250ms ease, border-color 250ms ease, color 250ms ease;
 }
 
+.episodes-popover-action--pill {
+  width: auto;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .popover-icon-inner {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.episodes-popover-action--pill .popover-icon-inner {
+  gap: 5px;
 }
 
 @media (hover: hover) {
@@ -3872,11 +3885,19 @@ svg {
   .episodes-popover-close:hover .popover-icon-inner {
     transform: scale(1.2);
   }
+
+  .episodes-popover-action--pill:hover .popover-icon-inner {
+    transform: scale(1.06);
+  }
 }
 
 .episodes-popover-action:focus-visible .popover-icon-inner,
 .episodes-popover-close:focus-visible .popover-icon-inner {
   transform: scale(1.2);
+}
+
+.episodes-popover-action--pill:focus-visible .popover-icon-inner {
+  transform: scale(1.06);
 }
 
 .episodes-popover-action:focus-visible,
@@ -5074,6 +5095,11 @@ svg {
     transform: translate3d(0, 0, 0) scale(1.2);
   }
 
+  .episodes-popover-action--pill:hover .popover-icon-inner,
+  .episodes-popover-action--pill:focus-visible .popover-icon-inner {
+    transform: translate3d(0, 0, 0) scale(1.06);
+  }
+
   .season-btn:hover .season-btn-inner,
   .season-btn:focus-visible .season-btn-inner,
   .episode-btn:hover .episode-btn-inner,
@@ -5286,6 +5312,10 @@ html.no-focus-visible .sync-modal-close:focus .sync-modal-close-icon,
 html.no-focus-visible .episodes-popover-action:focus .popover-icon-inner,
 html.no-focus-visible .episodes-popover-close:focus .popover-icon-inner {
   transform: scale(1.2);
+}
+
+html.no-focus-visible .episodes-popover-action--pill:focus .popover-icon-inner {
+  transform: scale(1.06);
 }
 
 html.no-focus-visible .sync-stop-btn:focus .sync-action-btn-inner,
@@ -5672,6 +5702,10 @@ html.ios-standalone .modal-backdrop {
 
   .episodes-popover-actions > * + * {
     margin-left: 6px;
+  }
+
+  .episodes-popover-action--pill .popover-icon-inner > * + * {
+    margin-left: 5px;
   }
 
   .manual-search-form > * + * {
