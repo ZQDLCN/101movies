@@ -1,3 +1,5 @@
+English | [简体中文](README.zh.md)
+
 # 101Movies
 
 Lightweight movie and TV browser with an HLS player built in Vanilla TypeScript and CSS, no UI frameworks. Works on phones, desktops, and older Smart TV browsers.
