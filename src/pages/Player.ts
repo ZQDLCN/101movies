@@ -2300,8 +2300,8 @@ export function mount(
           autoNextBtn.type = "button";
           autoNextBtn.dataset.epAutoNext = "true";
           autoNextBtn.className = autoNextEnabled
-            ? "episodes-popover-action episodes-popover-action--pill is-active"
-            : "episodes-popover-action episodes-popover-action--pill";
+            ? "episodes-popover-action is-active"
+            : "episodes-popover-action";
           const autoNextAria = autoNextEnabled
             ? t("player.autoNextAriaOn")
             : t("player.autoNextAriaOff");
@@ -2310,8 +2310,8 @@ export function mount(
           autoNextBtn.title = autoNextAria;
           autoNextBtn.innerHTML = `<span class="popover-icon-inner">${icons.skipForward(
             "",
-            13
-          )}<span>${escapeHtml(t("player.autoNext"))}</span></span>`;
+            15
+          )}</span>`;
           autoNextBtn.addEventListener("click", () => {
             const wasFocused = document.activeElement === autoNextBtn;
             autoNextEnabled = !autoNextEnabled;
