@@ -813,7 +813,10 @@ function awaitEntryWithSignal<T>(
   }
 
   return new Promise<T>((resolve, reject) => {
+    let settled = false;
     const onAbort = () => {
+      if (settled) return;
+      settled = true;
       entry.refs--;
       if (entry.refs <= 0) {
         entry.controller.abort();
@@ -826,11 +829,15 @@ function awaitEntryWithSignal<T>(
 
     entry.promise.then(
       (val) => {
+        if (settled) return;
+        settled = true;
         externalSignal.removeEventListener("abort", onAbort);
         entry.refs--;
         resolve(val);
       },
       (err) => {
+        if (settled) return;
+        settled = true;
         externalSignal.removeEventListener("abort", onAbort);
         entry.refs--;
         reject(err);

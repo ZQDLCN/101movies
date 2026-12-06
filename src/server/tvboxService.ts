@@ -3503,7 +3503,7 @@ const resolvedStreamsCache = new Map<
   string,
   { data: VodResolveResponse; expiresAt: number }
 >();
-const availabilityCache = new Map<
+export const availabilityCache = new Map<
   string,
   { available: boolean; primaryZhTitle?: string; expiresAt: number }
 >();
@@ -3664,7 +3664,7 @@ async function getTmdbCandidateMetadata(
     }
   }
 
-  if (tmdbId && tmdbApiKey) {
+  if (tmdbId && /^\d+$/.test(tmdbId) && tmdbApiKey) {
     try {
       const res = await fetch(
         `https://api.themoviedb.org/3/${type}/${tmdbId}?language=zh-CN&append_to_response=translations,alternative_titles&api_key=${tmdbApiKey}`,
@@ -4012,6 +4012,8 @@ function assembleSeasonSourcesFromBatches(params: {
   primaryQuery: string;
   fallbackTitles: PreparedTargetTitle[];
   isAnimation?: boolean;
+  originCountries?: string[];
+  originalLanguage?: string;
 }): ResolvedStreamSource[] {
   const {
     batches,
@@ -4021,6 +4023,8 @@ function assembleSeasonSourcesFromBatches(params: {
     primaryQuery,
     fallbackTitles,
     isAnimation,
+    originCountries,
+    originalLanguage,
   } = params;
 
   const doubanDates = buildDoubanDatesMap(batches);
@@ -4054,6 +4058,16 @@ function assembleSeasonSourcesFromBatches(params: {
   const matchedSeasonDoubanIds = new Set<string>();
 
   const evalSeasonItem = (item: any, epCount: number) => {
+    const regionCheck = evaluateRegionMatch(
+      originCountries,
+      originalLanguage,
+      item?.vod_area,
+      item?.vod_lang
+    );
+    if (!regionCheck.compatible) {
+      return { matched: false, score: 0, partNumber: null };
+    }
+
     const vodName = String(item.vod_name || "").trim();
     const vodSub = String(item.vod_sub || "").trim();
     const vodRemarks = String(item.vod_remarks || "").trim();
@@ -4574,6 +4588,8 @@ export async function resolveStreamsForMedia(params: {
       primaryQuery,
       fallbackTitles: preparedTargets,
       isAnimation: meta.isAnimation,
+      originCountries: meta.originCountries,
+      originalLanguage: meta.originalLanguage,
     });
 
     matchedSources.sort((a, b) => {

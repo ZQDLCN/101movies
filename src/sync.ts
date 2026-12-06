@@ -588,12 +588,16 @@ export async function checkPendingGroupPaired(
 ): Promise<boolean> {
   if (!pendingGroupId || isDeviceSynced()) return isDeviceSynced();
   try {
-    const { res, quotaOrUnavailable } = await syncFetch(
+    const { res, quotaOrUnavailable, offline } = await syncFetch(
       `/api/sync/state?groupId=${encodeURIComponent(pendingGroupId)}`,
       { cache: "no-store" },
       signal
     );
-    if (quotaOrUnavailable || !res || !res.ok) return false;
+    if (quotaOrUnavailable && !offline) {
+      markSyncPaused();
+      return false;
+    }
+    if (offline || !res || !res.ok) return false;
     const data = (await res.json()) as {
       ok?: boolean;
       paired?: boolean;

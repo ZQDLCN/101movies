@@ -34,8 +34,13 @@ export function getVodProxyDirPrefix(u: URL): string {
   return `${u.origin}${dir}`;
 }
 
+function getWebCrypto(): Crypto | undefined {
+  return typeof crypto !== "undefined" ? crypto : (globalThis as any).crypto;
+}
+
 async function importHmacKey(secret: string): Promise<CryptoKey> {
-  return globalThis.crypto.subtle.importKey(
+  const webCrypto = getWebCrypto()!;
+  return webCrypto.subtle.importKey(
     "raw",
     textEncoder.encode(`${SIGN_DOMAIN_PREFIX}${secret}`),
     { name: "HMAC", hash: "SHA-256" },
@@ -59,7 +64,8 @@ async function computeHmacToken(
   key: CryptoKey,
   payload: string
 ): Promise<string> {
-  const sigBuf = await globalThis.crypto.subtle.sign(
+  const webCrypto = getWebCrypto()!;
+  const sigBuf = await webCrypto.subtle.sign(
     "HMAC",
     key,
     textEncoder.encode(payload)
@@ -81,7 +87,7 @@ export async function createVodProxySigner(
   exp?: number
 ): Promise<VodProxySigner | null> {
   const trimmed = typeof signingSecret === "string" ? signingSecret.trim() : "";
-  if (!trimmed || !globalThis.crypto?.subtle) return null;
+  if (!trimmed || !getWebCrypto()?.subtle) return null;
 
   const key = await importHmacKey(trimmed);
   const expSec =
@@ -126,7 +132,7 @@ export async function verifyVodProxySignature(
 ): Promise<boolean> {
   const trimmedSecret =
     typeof signingSecret === "string" ? signingSecret.trim() : "";
-  if (!trimmedSecret || !globalThis.crypto?.subtle) return false;
+  if (!trimmedSecret || !getWebCrypto()?.subtle) return false;
 
   const targetUrl = (reqUrl.searchParams.get("url") || "").trim();
   const sig = (reqUrl.searchParams.get("sig") || "").trim();

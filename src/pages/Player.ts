@@ -399,6 +399,8 @@ export function mount(
   let activeServerIndex: number | null = null;
   let activeSeasonIndex = 0;
   let activeEpisodeIndex = 0;
+  let viewedServerIndex: number | null = null;
+  let viewedSeasonIndex = 0;
   let isPlaying = false;
   let isEpisodePopoverOpen = false;
   let episodeSortDesc = false;
@@ -406,6 +408,12 @@ export function mount(
   let loadingSeasonNum: number | null = null;
   let loadSeasonSeq = 0;
   let selectedUnloadedSeasonNum: number | null = null;
+
+  function syncPopoverViewToActive() {
+    viewedServerIndex = null;
+    viewedSeasonIndex = activeSeasonIndex;
+    selectedUnloadedSeasonNum = null;
+  }
   const missingSeasonEmpty = new Set<number>();
   let isManualPickerOpen = false;
   let manualQuery = "";
@@ -749,8 +757,14 @@ export function mount(
         }
         loadingSeasonNum = null;
 
-        const derived = getDerivedState();
-        let serverSeasons = derived.episodeSourceServer?.seasons || [];
+        const popoverSrvIdx =
+          viewedServerIndex !== null && sources[viewedServerIndex]
+            ? viewedServerIndex
+            : activeServerIndex !== null
+            ? activeServerIndex
+            : 0;
+        const popoverSrv = sources[popoverSrvIdx] || sources[0];
+        let serverSeasons = popoverSrv?.seasons || [];
         let loadedIdx = serverSeasons.findIndex(
           (s) => s.seasonNumber === targetSeasonNum
         );
@@ -759,9 +773,7 @@ export function mount(
             (src.seasons || []).some((s) => s.seasonNumber === targetSeasonNum)
           );
           if (fallbackSrvIdx >= 0) {
-            activeServerIndex = fallbackSrvIdx;
-            const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
-            serverPage = findPageForSourceIndex(pages, fallbackSrvIdx);
+            viewedServerIndex = fallbackSrvIdx;
             serverSeasons = sources[fallbackSrvIdx].seasons || [];
             loadedIdx = serverSeasons.findIndex(
               (s) => s.seasonNumber === targetSeasonNum
@@ -769,13 +781,11 @@ export function mount(
           }
         }
         if (loadedIdx >= 0) {
-          activeSeasonIndex = loadedIdx;
-          activeEpisodeIndex = 0;
+          viewedSeasonIndex = loadedIdx;
           selectedUnloadedSeasonNum = null;
         } else {
           missingSeasonEmpty.add(targetSeasonNum);
         }
-        renderServerBar();
         renderActionsRight();
       })
       .catch(() => {
@@ -853,7 +863,7 @@ export function mount(
     const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
     serverPage = findPageForSourceIndex(pages, 0);
     isManualPickerOpen = false;
-    selectedUnloadedSeasonNum = null;
+    syncPopoverViewToActive();
 
     if (picked.episodes.length <= 1) {
       isEpisodePopoverOpen = false;
@@ -883,9 +893,9 @@ export function mount(
     manualOverrideSource = null;
     rebuildSourcesList();
     isManualPickerOpen = false;
-    selectedUnloadedSeasonNum = null;
     activeSeasonIndex = 0;
     activeEpisodeIndex = 0;
+    syncPopoverViewToActive();
     serverPage = 0;
 
     if (savedProgress?.manualPick) {
@@ -1105,14 +1115,23 @@ export function mount(
 
   function handleBack() {
     flushCurrentPlayback();
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+    const fsEl =
+      document.fullscreenElement || (document as any).webkitFullscreenElement;
+    if (fsEl) {
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        try {
+          (document as any).webkitExitFullscreen?.();
+        } catch {}
+      }
     }
     if (isPlaying) {
       isPlaying = false;
       activeServerIndex = null;
       isEpisodePopoverOpen = false;
       isManualPickerOpen = false;
+      syncPopoverViewToActive();
       syncStage();
       renderBottomBar();
       return;
@@ -1170,6 +1189,7 @@ export function mount(
     activeServerIndex = serverIdx;
     activeSeasonIndex = clampedSeasonIdx;
     activeEpisodeIndex = clampedEpIdx;
+    syncPopoverViewToActive();
     initialSeekTime = seekTime;
     currentVideoTime = seekTime;
     isPlaying = true;
@@ -1204,6 +1224,7 @@ export function mount(
 
   function handleResumeClick() {
     if (!savedProgress || sources.length === 0) return;
+    manualRestoreCanceled = true;
 
     let targetServerIdx = 0;
     if (savedProgress.sourceId) {
@@ -1750,6 +1771,21 @@ export function mount(
         );
         if (labelSpan) labelSpan.textContent = t("player.douban");
       }
+      const existingWatchLater =
+        existingInfo.querySelector<HTMLButtonElement>(".watch-later-btn");
+      if (existingWatchLater && details) {
+        const isSaved = isInWatchLater(type, details.id);
+        const labelSpan = existingWatchLater.querySelector(
+          ".player-action-btn-inner > span"
+        );
+        if (labelSpan) {
+          labelSpan.textContent = isSaved ? t("player.saved") : t("player.save");
+        }
+      }
+      const existingImdbBtn = existingInfo.querySelector<HTMLAnchorElement>(".imdb-btn");
+      if (existingImdbBtn) {
+        existingImdbBtn.setAttribute("aria-label", t("player.imdbAria"));
+      }
       return;
     }
 
@@ -2062,7 +2098,7 @@ export function mount(
         </span>
       `;
       btn.addEventListener("click", () => {
-        selectedUnloadedSeasonNum = null;
+        syncPopoverViewToActive();
         const seekTime = isPlaying ? currentVideoTime : 0;
         const currentSeasonNum = getDerivedState().currentSeasonGroup?.seasonNumber;
         const nextSeasonIdx = resolveTargetSeasonIndex(
@@ -2240,7 +2276,9 @@ export function mount(
           isEpisodePopoverOpen = !isEpisodePopoverOpen;
           if (!isEpisodePopoverOpen) {
             isManualPickerOpen = false;
+            syncPopoverViewToActive();
           } else {
+            syncPopoverViewToActive();
             shouldScrollActiveEp = true;
           }
           renderActionsRight();
@@ -2249,14 +2287,35 @@ export function mount(
       }
 
       if (isEpisodePopoverOpen || isManualPickerOpen) {
-        const formattedLabels = derived.episodes.map((ep, idx) =>
+        const popoverServerIdx =
+          viewedServerIndex !== null && sources[viewedServerIndex]
+            ? viewedServerIndex
+            : activeServerIndex !== null
+            ? activeServerIndex
+            : 0;
+        const popoverServer =
+          sources[popoverServerIdx] || derived.episodeSourceServer;
+        const popoverSeasons = popoverServer?.seasons || [];
+        const popoverDisplaySeasons = getDisplaySeasons(popoverSeasons);
+        const popoverHasMultipleSeasons = popoverDisplaySeasons.length > 1;
+        const popoverSafeSeasonIdx =
+          popoverSeasons.length > 0 && viewedSeasonIndex < popoverSeasons.length
+            ? viewedSeasonIndex
+            : 0;
+        const popoverSeasonGroup =
+          popoverSeasons.length > 0 ? popoverSeasons[popoverSafeSeasonIdx] : null;
+        const popoverEpisodes = popoverSeasonGroup
+          ? popoverSeasonGroup.episodes
+          : popoverServer?.episodes || [];
+
+        const formattedLabels = popoverEpisodes.map((ep, idx) =>
           formatEpisodeLabel(ep.name, idx)
         );
         const layoutMode = isManualPickerOpen
           ? "wide"
           : getEpisodeLayoutMode(formattedLabels);
         const canReverseSort =
-          !isManualPickerOpen && derived.episodes.length >= 24;
+          !isManualPickerOpen && popoverEpisodes.length >= 24;
         const effectiveSortDesc = canReverseSort && episodeSortDesc;
 
         const popover = document.createElement("div");
@@ -2269,16 +2328,15 @@ export function mount(
         header.className = "episodes-popover-header";
         const headerTitleText = isManualPickerOpen
           ? t("player.manualSearchTitle")
-          : derived.episodeSourceServer?.isManual &&
-            derived.episodeSourceServer.vodName
-          ? derived.episodeSourceServer.vodName
-          : derived.hasMultipleSeasons
+          : popoverServer?.isManual && popoverServer.vodName
+          ? popoverServer.vodName
+          : popoverHasMultipleSeasons
           ? t("player.selectSeasonEpisode")
           : t("player.selectEpisode");
         const headerCountHtml = isManualPickerOpen
           ? ""
           : `<span class="tabular-nums" style="font-size:12px;font-family:ui-monospace,monospace;color:rgba(255,255,255,0.5);flex-shrink:0">&middot; ${escapeHtml(
-              t("player.epsCount", { count: derived.episodes.length })
+              t("player.epsCount", { count: popoverEpisodes.length })
             )}</span>`;
         header.innerHTML = `
           <div style="display:flex;align-items:center;gap:8px;min-width:0">
@@ -2294,7 +2352,7 @@ export function mount(
 
         if (
           !isManualPickerOpen &&
-          (derived.episodes.length > 1 || derived.hasMultipleSeasons)
+          (popoverEpisodes.length > 1 || popoverHasMultipleSeasons)
         ) {
           const autoNextBtn = document.createElement("button");
           autoNextBtn.type = "button";
@@ -2434,6 +2492,7 @@ export function mount(
         closeBtn.addEventListener("click", () => {
           isEpisodePopoverOpen = false;
           isManualPickerOpen = false;
+          syncPopoverViewToActive();
           renderActionsRight();
         });
         headerActions.appendChild(closeBtn);
@@ -2506,22 +2565,22 @@ export function mount(
           }
           popover.appendChild(matchList);
         } else {
-          if (derived.hasMultipleSeasons) {
+          if (popoverHasMultipleSeasons) {
             const seasonBar = document.createElement("div");
             seasonBar.className = "season-bar no-scrollbar";
-            derived.displaySeasons.forEach((season) => {
+            popoverDisplaySeasons.forEach((season) => {
               const sBtn = document.createElement("button");
               sBtn.type = "button";
               const isSelectedUnloaded =
                 season.unloaded &&
                 selectedUnloadedSeasonNum === season.seasonNumber;
-              const matchedIdx = derived.seasons.findIndex(
+              const matchedIdx = popoverSeasons.findIndex(
                 (ms) => ms.seasonNumber === season.seasonNumber
               );
               const isActive =
                 !season.unloaded &&
                 selectedUnloadedSeasonNum === null &&
-                derived.safeSeasonIndex === matchedIdx;
+                popoverSafeSeasonIdx === matchedIdx;
               sBtn.className = [
                 "season-btn tabular-nums",
                 isActive ? "is-active" : "",
@@ -2543,8 +2602,7 @@ export function mount(
                   return;
                 }
                 selectedUnloadedSeasonNum = null;
-                activeSeasonIndex = matchedIdx >= 0 ? matchedIdx : 0;
-                activeEpisodeIndex = 0;
+                viewedSeasonIndex = matchedIdx >= 0 ? matchedIdx : 0;
                 renderActionsRight();
               });
               seasonBar.appendChild(sBtn);
@@ -2580,10 +2638,16 @@ export function mount(
                 ? "episodes-grid no-scrollbar"
                 : `episodes-grid episodes-grid--${layoutMode} no-scrollbar`;
 
-            const totalEps = derived.episodes.length;
+            const totalEps = popoverEpisodes.length;
+            const isSameActiveView =
+              isPlaying &&
+              activeServerIndex !== null &&
+              popoverServerIdx === activeServerIndex &&
+              popoverSafeSeasonIdx === derived.activeServerSafeSeasonIdx;
             for (let step = 0; step < totalEps; step++) {
               const idx = effectiveSortDesc ? totalEps - 1 - step : step;
-              const isCurrentEp = isPlaying && derived.safeEpisodeIndex === idx;
+              const isCurrentEp =
+                isSameActiveView && derived.activeEpisodeIndexClamped === idx;
               const epLabel = formattedLabels[idx];
               const epBtn = document.createElement("button");
               epBtn.type = "button";
@@ -2604,12 +2668,18 @@ export function mount(
                 epBtn.appendChild(innerSpan);
               }
               epBtn.addEventListener("click", () => {
-                const targetServerIdx =
-                  activeServerIndex !== null ? activeServerIndex : 0;
                 isEpisodePopoverOpen = false;
+                if (popoverServerIdx !== activeServerIndex) {
+                  const pages = buildServerPages(
+                    sources,
+                    serverBarWidth,
+                    detectedQualities
+                  );
+                  serverPage = findPageForSourceIndex(pages, popoverServerIdx);
+                }
                 startPlaybackWithProgress(
-                  targetServerIdx,
-                  derived.safeSeasonIndex,
+                  popoverServerIdx,
+                  popoverSafeSeasonIdx,
                   idx,
                   0
                 );
@@ -2677,6 +2747,7 @@ export function mount(
       ) {
         isEpisodePopoverOpen = false;
         isManualPickerOpen = false;
+        syncPopoverViewToActive();
         renderActionsRight();
       }
     },
@@ -2704,6 +2775,7 @@ export function mount(
         if (isEpisodePopoverOpen || isManualPickerOpen) {
           isEpisodePopoverOpen = false;
           isManualPickerOpen = false;
+          syncPopoverViewToActive();
           renderActionsRight();
           return;
         }
@@ -2801,6 +2873,13 @@ export function mount(
     backBtn.setAttribute("aria-label", t("player.backAria"));
     const backLabelSpan = backBtn.querySelector(".back-btn-inner > span");
     if (backLabelSpan) backLabelSpan.textContent = t("player.back");
+    if (details) {
+      syncHeadMeta();
+    }
+    if (!isPlaying) {
+      syncStage();
+    }
+    renderBottomBar();
     const derived = getDerivedState();
     syncNowPlayingBadge(Boolean(isPlaying && derived.activeStreamUrl));
     syncDanmakuForCurrentPlayback();

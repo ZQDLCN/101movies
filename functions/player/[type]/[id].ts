@@ -3,7 +3,7 @@ import { fetchOgMediaMetadata, getTmdbKey } from "../../_shared/tmdb";
 interface OgMetadata {
   title: string;
   description: string;
-  imageUrl: string;
+  imagePath: string;
   imageWidth: string;
   imageHeight: string;
   ogType: "video.movie" | "video.tv_show";
@@ -11,7 +11,7 @@ interface OgMetadata {
 
 const DEFAULT_OG_TIMEOUT_MS = 2500;
 const OG_CACHE_TTL_SECONDS = 3600;
-const OG_CACHE_URL_PREFIX = "https://og-meta.101movies.internal/v4";
+const OG_CACHE_URL_PREFIX = "https://og-meta.101movies.internal/v5";
 const CRAWLER_UA_RE =
   /(bot|crawl|spider|slurp|facebookexternalhit|facebot|twitterbot|whatsapp|telegrambot|discordbot|slackbot|linkedinbot|applebot|imessage|embedly|quora|pinterest|vkshare|w3c_validator|bingpreview|line|kakaotalk|wechat|micromessenger|qq\/)/i;
 
@@ -24,8 +24,7 @@ function truncateOverview(text: string, maxLen = 220): string {
 function buildOgMetadata(
   details: any,
   type: "movie" | "tv",
-  id: string,
-  origin: string
+  id: string
 ): OgMetadata | null {
   if (!details || details.success === false) return null;
 
@@ -50,15 +49,15 @@ function buildOgMetadata(
     : `Watch ${title} (${metaParts.join(" · ")}) on 101Movies.`;
 
   const displayTitle = year ? `${title} (${year})` : title;
-  const imageUrl =
+  const imagePath =
     details.backdrop_path || details.poster_path
-      ? `${origin}/api/og/${type}/${id}?v=3`
-      : `${origin}/og-image.png?v=5`;
+      ? `/api/og/${type}/${id}?v=3`
+      : `/og-image.png?v=5`;
 
   return {
     title: displayTitle,
     description,
-    imageUrl,
+    imagePath,
     imageWidth: "1200",
     imageHeight: "630",
     ogType: type === "tv" ? "video.tv_show" : "video.movie",
@@ -95,7 +94,7 @@ async function readCachedOgMetadata(
     const cachedRes = await cache.match(cacheReq);
     if (cachedRes) {
       const cachedData = (await cachedRes.json()) as OgMetadata;
-      if (cachedData?.title) return cachedData;
+      if (cachedData?.title && cachedData?.imagePath) return cachedData;
     }
   } catch {
     // Ignore cache read failures
@@ -106,7 +105,6 @@ async function readCachedOgMetadata(
 async function fetchAndCacheOgMetadata(
   type: "movie" | "tv",
   id: string,
-  origin: string,
   apiKey: string
 ): Promise<OgMetadata | null> {
   if (!apiKey) return null;
@@ -120,7 +118,7 @@ async function fetchAndCacheOgMetadata(
       }),
     ]);
 
-    const og = buildOgMetadata(details, type, id, origin);
+    const og = buildOgMetadata(details, type, id);
     const cache = typeof caches !== "undefined" ? (caches as any).default : null;
     if (og && cache) {
       const cacheReq = new Request(`${OG_CACHE_URL_PREFIX}/${type}/${id}`, {
@@ -172,7 +170,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
   let og = cachedOg;
   if (!og && apiKey) {
-    og = await fetchAndCacheOgMetadata(mediaType, id, reqUrl.origin, apiKey);
+    og = await fetchAndCacheOgMetadata(mediaType, id, apiKey);
   }
 
   const contentType = baseRes.headers.get("content-type") || "";
@@ -181,6 +179,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   const canonicalUrl = `${reqUrl.origin}/player/${mediaType}/${id}`;
+  const resolvedImageUrl = `${reqUrl.origin}${og.imagePath}`;
   const docTitle = `${og.title} · 101Movies`;
 
   const headers = new Headers(baseRes.headers);
@@ -238,7 +237,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     })
     .on('meta[property="og:image"]', {
       element(el) {
-        el.setAttribute("content", og.imageUrl);
+        el.setAttribute("content", resolvedImageUrl);
       },
     })
     .on('meta[property="og:image:width"]', {
@@ -273,7 +272,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     })
     .on('meta[name="twitter:image"]', {
       element(el) {
-        el.setAttribute("content", og.imageUrl);
+        el.setAttribute("content", resolvedImageUrl);
       },
     })
     .transform(cleanRes);

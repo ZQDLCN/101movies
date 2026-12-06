@@ -741,13 +741,12 @@ export async function handleUpdateSyncState(
   }
 
   const row = await dbGetGroup(env, groupId);
+  if (!row) {
+    return { status: 404, body: { ok: false, error: "Sync group not found" } };
+  }
 
-  let nextHistory = row
-    ? parseStoredList(row.history_json, MAX_HISTORY_ITEMS)
-    : [];
-  let nextSaved = row
-    ? parseStoredList(row.saved_json, MAX_SAVED_ITEMS)
-    : [];
+  let nextHistory = parseStoredList(row.history_json, MAX_HISTORY_ITEMS);
+  let nextSaved = parseStoredList(row.saved_json, MAX_SAVED_ITEMS);
 
   if (body.history !== undefined) {
     const incoming = sanitizeMediaList(body.history, MAX_HISTORY_ITEMS);
@@ -769,7 +768,6 @@ export async function handleUpdateSyncState(
   const nextSavedJson = JSON.stringify(nextSaved);
 
   if (
-    row &&
     row.history_json === nextHistoryJson &&
     row.saved_json === nextSavedJson
   ) {
@@ -788,10 +786,10 @@ export async function handleUpdateSyncState(
 
   const now = Date.now();
   const updatedRow: SyncGroupRow = {
-    group_id: row ? row.group_id : groupId,
+    group_id: row.group_id,
     history_json: nextHistoryJson,
     saved_json: nextSavedJson,
-    paired: row ? row.paired : 1,
+    paired: row.paired,
     updated_at: now,
   };
 

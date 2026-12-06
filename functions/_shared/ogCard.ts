@@ -122,6 +122,9 @@ export async function buildMovieOgSvg(input: OgCardInput): Promise<string> {
     : null;
 
   const backdropUri = artworkUrl ? await fetchImageAsDataUri(artworkUrl) : null;
+  if (artworkUrl && !backdropUri) {
+    throw new Error("Failed to fetch OG artwork");
+  }
 
   const typeLabel = input.type === "tv" ? "TV SERIES" : "MOVIE";
   const brandWordmark = buildBrandWordmarkSvg({

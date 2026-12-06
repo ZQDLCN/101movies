@@ -1,4 +1,5 @@
 import {
+  availabilityCache,
   computeTitleMatchScore,
   evaluateRegionMatch,
   evaluateYearMatch,
@@ -17,12 +18,6 @@ import {
 
 // Re-export everything from the original tvboxService
 export * from "../../src/server/tvboxService.js";
-
-// In-memory cache for stream availability (bounded)
-const availabilityCache = new Map<
-  string,
-  { available: boolean; primaryZhTitle?: string; expiresAt: number }
->();
 
 function consumeBudget(tracker: { used: number; max: number }): boolean {
   if (tracker.used >= tracker.max) return false;

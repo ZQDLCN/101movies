@@ -370,6 +370,7 @@ export function createVideoUpscaler(
 
     const seq = ++sessionSeq;
     const activeStyle = style;
+    taintReported = false;
     isStarting = true;
 
     try {

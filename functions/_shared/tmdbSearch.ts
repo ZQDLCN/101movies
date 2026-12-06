@@ -49,9 +49,18 @@ export function computeSearchRelevance(
 
   let score = 0;
 
-  const hasExactTitle = titles.some((t) => {
+  const itemYearStr = String(
+    item.release_date || item.first_air_date || ""
+  ).slice(0, 4);
+
+  const hasExactFullTitle = titles.some((t) => {
     const normT = t.replace(/[:：\s\-_]/g, "");
-    return normT === normQ || (Boolean(normCleanQ) && normT === normCleanQ);
+    return normT === normQ;
+  });
+
+  const hasExactCleanTitle = Boolean(normCleanQ) && titles.some((t) => {
+    const normT = t.replace(/[:：\s\-_]/g, "");
+    return normT === normCleanQ;
   });
 
   const startsWithQuery = titles.some((t) => {
@@ -64,8 +73,10 @@ export function computeSearchRelevance(
     return normT.includes(normQ) || (normCleanQ && normT.includes(normCleanQ));
   });
 
-  if (hasExactTitle) {
+  if (hasExactFullTitle) {
     score += 2000;
+  } else if (hasExactCleanTitle) {
+    score += !targetYear || !itemYearStr || itemYearStr === targetYear ? 2000 : 800;
   } else if (startsWithQuery) {
     score += 1000;
   } else if (containsQuery) {
@@ -82,9 +93,6 @@ export function computeSearchRelevance(
   score += Math.min(Number(item.popularity) || 0, 200) * 1.5;
   score += Math.min(Number(item.vote_count) || 0, 10000) * 0.03;
 
-  const itemYearStr = String(
-    item.release_date || item.first_air_date || ""
-  ).slice(0, 4);
   if (targetYear && itemYearStr === targetYear) {
     score += 500;
   }

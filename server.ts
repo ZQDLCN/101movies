@@ -351,7 +351,13 @@ async function startServer() {
 
   app.get("/api/vod/resolve", async (req, res) => {
     const type = req.query.type === "tv" ? "tv" : "movie";
-    const tmdbId = String(req.query.id || "");
+    const tmdbId = String(req.query.id || "").trim();
+    if (!/^\d+$/.test(tmdbId)) {
+      return res
+        .status(400)
+        .set("Cache-Control", "no-store")
+        .json({ error: "Invalid TMDB id" });
+    }
     const customKeyword = req.query.wd ? String(req.query.wd) : undefined;
     const seasonParam = req.query.season ? String(req.query.season) : "";
     const parsedSeason = seasonParam ? parseInt(seasonParam, 10) : NaN;

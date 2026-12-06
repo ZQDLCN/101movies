@@ -4859,6 +4859,7 @@ svg {
 
 .move-card-domain {
   color: #ffffff;
+  font-size: 16px;
   font-size: clamp(13px, 1.35vw, 18px);
   font-weight: 700;
   letter-spacing: -0.025em;

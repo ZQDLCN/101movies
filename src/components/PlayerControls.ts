@@ -205,7 +205,11 @@ export function createPlayerControls(
         closeMenu();
         syncState();
         showControls(true);
-        btn.blur();
+        if (e.detail > 0) {
+          btn.blur();
+        } else {
+          speedBtn.focus({ preventScroll: true });
+        }
       },
       { signal }
     );
@@ -325,16 +329,22 @@ export function createPlayerControls(
     setControlsVisibleClass(false);
   };
 
-  const closeMenu = () => {
+  const closeMenu = (restoreFocus = false) => {
     if (!menuOpen) return;
+    const hadFocusInMenu = Boolean(
+      restoreFocus && document.activeElement && menuEl.contains(document.activeElement)
+    );
     menuOpen = false;
     menuEl.hidden = true;
     speedBtn.setAttribute("aria-expanded", "false");
     speedBtn.classList.remove("is-open");
     showControls(true);
+    if (hadFocusInMenu) {
+      speedBtn.focus({ preventScroll: true });
+    }
   };
 
-  const openMenu = () => {
+  const openMenu = (focusFirst = false) => {
     if (menuOpen) return;
     menuOpen = true;
     syncRightControls();
@@ -342,6 +352,12 @@ export function createPlayerControls(
     speedBtn.setAttribute("aria-expanded", "true");
     speedBtn.classList.add("is-open");
     showControls(true);
+    if (focusFirst) {
+      const targetPill =
+        menuEl.querySelector<HTMLButtonElement>(".pctrl-speed-pill.is-active") ||
+        menuEl.querySelector<HTMLButtonElement>(".pctrl-speed-pill");
+      targetPill?.focus({ preventScroll: true });
+    }
   };
 
   const syncProgressVisual = () => {
@@ -554,7 +570,7 @@ export function createPlayerControls(
     (e) => {
       e.stopPropagation();
       togglePlay();
-      playBtn.blur();
+      if (e.detail > 0) playBtn.blur();
       showControls(true);
     },
     { signal }
@@ -569,7 +585,7 @@ export function createPlayerControls(
         return;
       }
       video.play().catch(() => {});
-      centerPlayBtn.blur();
+      if (e.detail > 0) centerPlayBtn.blur();
       showControls(true);
     },
     { signal }
@@ -586,7 +602,7 @@ export function createPlayerControls(
         video.muted = true;
       }
       syncVolumeVisual();
-      muteBtn.blur();
+      if (e.detail > 0) muteBtn.blur();
       showControls(true);
     },
     { signal }
@@ -612,7 +628,7 @@ export function createPlayerControls(
       e.stopPropagation();
       options.onToggleDanmaku?.();
       syncRightControls();
-      danmakuBtn.blur();
+      if (e.detail > 0) danmakuBtn.blur();
       showControls(true);
     },
     { signal }
@@ -622,9 +638,10 @@ export function createPlayerControls(
     "click",
     (e) => {
       e.stopPropagation();
-      if (menuOpen) closeMenu();
-      else openMenu();
-      speedBtn.blur();
+      const isKeyboard = e.detail === 0;
+      if (menuOpen) closeMenu(isKeyboard);
+      else openMenu(isKeyboard);
+      if (!isKeyboard) speedBtn.blur();
     },
     { signal }
   );
@@ -637,7 +654,7 @@ export function createPlayerControls(
         closeMenu();
         options.onToggleUpscale();
         syncState();
-        upscaleBtn?.blur();
+        if (e.detail > 0) upscaleBtn?.blur();
         showControls(true);
       },
       { signal }
@@ -651,7 +668,7 @@ export function createPlayerControls(
       closeMenu();
       options.onTogglePip?.();
       syncRightControls();
-      pipBtn.blur();
+      if (e.detail > 0) pipBtn.blur();
       showControls(true);
     },
     { signal }
@@ -664,7 +681,7 @@ export function createPlayerControls(
       closeMenu();
       options.onToggleFullscreen();
       syncPlaybackStatusVisual();
-      fsBtn.blur();
+      if (e.detail > 0) fsBtn.blur();
       showControls(true);
     },
     { signal }
@@ -979,7 +996,7 @@ export function createPlayerControls(
       if (isBackOrEscape && menuOpen) {
         e.preventDefault();
         e.stopPropagation();
-        closeMenu();
+        closeMenu(true);
         return;
       }
       if (

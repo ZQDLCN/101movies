@@ -98,10 +98,11 @@ function isVisibleFocusable(el: HTMLElement): boolean {
 }
 
 function getSpatialCandidates(): HTMLElement[] {
-  // Scope focus traversal when a modal or episode popover overlay is active
+  // Scope focus traversal when a modal, episode popover, or speed menu overlay is active
   const scope: ParentNode =
     document.querySelector(".modal-backdrop") ||
     document.querySelector(".episodes-popover") ||
+    document.querySelector(".pctrl-menu:not([hidden])") ||
     document;
 
   const nodes = scope.querySelectorAll<HTMLElement>(

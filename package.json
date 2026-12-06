@@ -12,7 +12,8 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "lint:functions": "tsc -p tsconfig.functions.json --noEmit"
   },
   "dependencies": {
     "@cf-wasm/resvg": "^0.4.0",

@@ -318,6 +318,7 @@ export function createHlsPlayer(
   let destroyed = false;
   let playbackGen = 0;
   let pendingSeek = options.initialTime ?? 0;
+  let initialSeekApplied = false;
 
   const normalizedSrc = normalizeStreamUrl(options.src);
   const allowProxyFallback = options.allowProxyFallback !== false;
@@ -620,13 +621,13 @@ export function createHlsPlayer(
 
   const applyInitialSeekAndPlay = () => {
     if (destroyed) return;
-    if (pendingSeek > 0) {
+    if (pendingSeek > 0 && !initialSeekApplied) {
+      initialSeekApplied = true;
       if (Math.abs(video.currentTime - pendingSeek) > 2) {
         try {
           video.currentTime = pendingSeek;
         } catch {}
       }
-      pendingSeek = 0;
     }
     video.play().catch(() => {});
   };
@@ -656,9 +657,26 @@ export function createHlsPlayer(
     { signal }
   );
   video.addEventListener(
+    "seeked",
+    () => {
+      if (initialSeekApplied && pendingSeek > 0 && video.currentTime > 0) {
+        pendingSeek = 0;
+      }
+    },
+    { signal }
+  );
+  video.addEventListener(
     "timeupdate",
     () => {
       if (video.currentTime > 0) {
+        if (
+          initialSeekApplied &&
+          pendingSeek > 0 &&
+          (Math.abs(video.currentTime - pendingSeek) <= 5 ||
+            video.currentTime > 1)
+        ) {
+          pendingSeek = 0;
+        }
         options.onTimeUpdate?.(video.currentTime, video.duration || 0);
       }
     },
@@ -734,6 +752,7 @@ export function createHlsPlayer(
   const startPlayback = async () => {
     if (destroyed || !normalizedSrc) return;
     const gen = ++playbackGen;
+    initialSeekApplied = false;
     destroyHlsInstance();
     const effectiveSrc = getEffectiveSrc();
 
