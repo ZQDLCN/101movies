@@ -429,8 +429,11 @@ export function mount(
 
   let hlsController: HlsPlayerController | null = null;
   let currentPlayedUrl = "";
+  let playbackError = false;
   let triedServerIndices = new Set<number>();
   let failoverStartServerIndex = 0;
+  let lastPersistedPlaybackKey = "";
+  let lastPersistedPlaybackTime = -1;
   let renderedHeroKey = "";
   let backdropLoaded = false;
 
@@ -460,6 +463,7 @@ export function mount(
     : false;
   let autoNextEnabled = readAutoNextPreference();
   let danmakuFetchController: AbortController | null = null;
+  let danmakuDeferTimer: number | null = null;
   let loadedDanmakuKey = "";
   let loadedDanmakuComments: DanmakuTuple[] = [];
   let loadedDanmakuHasDetails = false;
@@ -848,6 +852,7 @@ export function mount(
 
   function applyManualSource(picked: ResolvedStreamSource) {
     manualRestoreCanceled = true;
+    playbackError = false;
     const keyword =
       (manualQuery || lastSearchQuery || "").trim() || picked.vodName;
     manualOverrideSource = {
@@ -888,6 +893,7 @@ export function mount(
 
   function resetManualSource() {
     manualRestoreCanceled = true;
+    playbackError = false;
     manualOverrideSource = null;
     rebuildSourcesList();
     isManualPickerOpen = false;
@@ -1124,7 +1130,8 @@ export function mount(
         } catch {}
       }
     }
-    if (isPlaying) {
+    if (isPlaying || playbackError) {
+      playbackError = false;
       isPlaying = false;
       activeServerIndex = null;
       isEpisodePopoverOpen = false;
@@ -1167,6 +1174,7 @@ export function mount(
       triedServerIndices.clear();
       failoverStartServerIndex = serverIdx;
     }
+    playbackError = false;
 
     const targetSeasons = targetServer.seasons || [];
     const clampedSeasonIdx =
@@ -1179,7 +1187,9 @@ export function mount(
       ? seasonGroup.episodes
       : targetServer.episodes;
     const clampedEpIdx =
-      episodeIdx < targetEpisodes.length ? episodeIdx : 0;
+      targetEpisodes.length > 0
+        ? Math.min(Math.max(0, episodeIdx), targetEpisodes.length - 1)
+        : 0;
     const epObj = targetEpisodes[clampedEpIdx];
     const epLabel = formatEpisodeLabel(epObj?.name || "", clampedEpIdx);
 
@@ -1187,6 +1197,8 @@ export function mount(
     activeSeasonIndex = clampedSeasonIdx;
     activeEpisodeIndex = clampedEpIdx;
     syncPopoverViewToActive();
+    lastPersistedPlaybackKey = "";
+    lastPersistedPlaybackTime = -1;
     initialSeekTime = seekTime;
     currentVideoTime = seekTime;
     isPlaying = true;
@@ -1306,6 +1318,9 @@ export function mount(
         return;
       }
     }
+
+    playbackError = true;
+    syncStage();
   }
 
   function savePlaybackProgress(
@@ -1316,6 +1331,18 @@ export function mount(
     if (!details || !isPlaying || currentTime <= 0) return;
     const derived = getDerivedState();
     if (!derived.activeServer) return;
+    const epKey = `${derived.activeServer.sourceId}|${derived.activeServerSafeSeasonIdx}|${derived.activeEpisodeIndexClamped}`;
+    if (
+      epKey === lastPersistedPlaybackKey &&
+      Math.abs(currentTime - lastPersistedPlaybackTime) < 2
+    ) {
+      if (syncImmediately) {
+        flushHistoryProgressSync(true);
+      }
+      return;
+    }
+    lastPersistedPlaybackKey = epKey;
+    lastPersistedPlaybackTime = currentTime;
     lastSaveTime = Date.now();
     const epLabel = formatEpisodeLabel(
       derived.activeEpisodeObj?.name || "",
@@ -1449,13 +1476,17 @@ export function mount(
   }
 
   function abortDanmakuFetch() {
+    if (danmakuDeferTimer !== null) {
+      window.clearTimeout(danmakuDeferTimer);
+      danmakuDeferTimer = null;
+    }
     if (danmakuFetchController) {
       danmakuFetchController.abort();
       danmakuFetchController = null;
     }
   }
 
-  function syncDanmakuForCurrentPlayback() {
+  function syncDanmakuForCurrentPlayback(forceWithoutFullDetails = false) {
     if (signal.aborted) return;
     const derived = getDerivedState();
     const isPlayerMounted = Boolean(
@@ -1490,6 +1521,22 @@ export function mount(
     const hasDetailsNow = Boolean(details?.zh_title || details?.en_title);
 
     hlsController.setDanmakuEnabled(true);
+
+    if (!forceWithoutFullDetails && !fullDetails && (!enTitle || !details?.zh_title)) {
+      if (danmakuDeferTimer === null) {
+        danmakuDeferTimer = window.setTimeout(() => {
+          danmakuDeferTimer = null;
+          if (!signal.aborted) {
+            syncDanmakuForCurrentPlayback(true);
+          }
+        }, 1500);
+      }
+      return;
+    }
+    if (danmakuDeferTimer !== null) {
+      window.clearTimeout(danmakuDeferTimer);
+      danmakuDeferTimer = null;
+    }
 
     if (
       loadedDanmakuKey === danmakuKey &&
@@ -1560,6 +1607,67 @@ export function mount(
     const derived = getDerivedState();
     const isPlayerMounted = Boolean(isPlaying && derived.activeStreamUrl);
     syncNowPlayingBadge(isPlayerMounted);
+
+    // Error state after all servers exhausted
+    if (playbackError && isPlaying) {
+      abortDanmakuFetch();
+      if (hlsController) {
+        hlsController.destroy();
+        hlsController = null;
+        currentPlayedUrl = "";
+      }
+      renderedHeroKey = "";
+      const existingWrap = stageEl.querySelector<HTMLElement>(
+        ":scope > .player-video-wrap"
+      );
+      const videoWrap = existingWrap || document.createElement("div");
+      if (!existingWrap) {
+        videoWrap.className = "player-video-wrap";
+        stageEl.replaceChildren(videoWrap);
+      }
+      const errPanel = document.createElement("div");
+      errPanel.setAttribute("role", "status");
+      errPanel.style.cssText =
+        "width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:rgba(255,255,255,0.85);";
+      const errMsg = document.createElement("p");
+      errMsg.style.cssText = "margin:0;font-size:15px;font-weight:500;";
+      errMsg.textContent = t("player.noStreams");
+      const errActions = document.createElement("div");
+      errActions.style.cssText = "display:flex;gap:10px;align-items:center;";
+      const retryPlayBtn = document.createElement("button");
+      retryPlayBtn.type = "button";
+      retryPlayBtn.className = "server-pill";
+      retryPlayBtn.tabIndex = 0;
+      retryPlayBtn.innerHTML = `<span class="server-pill-inner">${icons.refreshCw("", 13)}<span class="server-pill-name">${escapeHtml(t("player.retry"))}</span></span>`;
+      retryPlayBtn.addEventListener("click", () => {
+        const retrySrv =
+          failoverStartServerIndex >= 0 && failoverStartServerIndex < sources.length
+            ? failoverStartServerIndex
+            : activeServerIndex ?? 0;
+        const curSeasonNum = getDerivedState().currentSeasonGroup?.seasonNumber;
+        const nextSeasonIdx = resolveTargetSeasonIndex(
+          sources[retrySrv],
+          curSeasonNum,
+          activeSeasonIndex
+        );
+        startPlaybackWithProgress(
+          retrySrv,
+          nextSeasonIdx,
+          activeEpisodeIndex,
+          currentVideoTime
+        );
+      });
+      const searchMatchBtn = document.createElement("button");
+      searchMatchBtn.type = "button";
+      searchMatchBtn.className = "server-pill";
+      searchMatchBtn.tabIndex = 0;
+      searchMatchBtn.innerHTML = `<span class="server-pill-inner">${icons.search("", 13)}<span class="server-pill-name">${escapeHtml(t("player.searchFallback"))}</span></span>`;
+      searchMatchBtn.addEventListener("click", () => openManualSearch());
+      errActions.append(retryPlayBtn, searchMatchBtn);
+      errPanel.append(errMsg, errActions);
+      videoWrap.replaceChildren(errPanel);
+      return;
+    }
 
     // Playing state: maintain active HLS video instance unless URL changed
     if (isPlayerMounted && derived.activeStreamUrl) {
@@ -1790,7 +1898,6 @@ export function mount(
       }
 
       const img = document.createElement("img");
-      img.src = backdropUrl;
       img.alt = primaryTitle;
       img.referrerPolicy = "no-referrer";
       img.decoding = "async";
@@ -1812,6 +1919,10 @@ export function mount(
       };
       img.addEventListener("load", markLoaded, { signal, once: true });
       img.addEventListener("error", markLoaded, { signal, once: true });
+      img.src = backdropUrl;
+      if (img.complete && img.naturalWidth > 0) {
+        markLoaded();
+      }
       hero.appendChild(img);
     }
 
@@ -2876,8 +2987,15 @@ export function mount(
         syncHeadMeta();
         syncStage();
         renderBottomBar();
+        syncDanmakuForCurrentPlayback(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!signal.aborted && danmakuDeferTimer !== null) {
+          window.clearTimeout(danmakuDeferTimer);
+          danmakuDeferTimer = null;
+          syncDanmakuForCurrentPlayback(true);
+        }
+      });
   }
 
   function loadVodStreams(bypassCache = false) {

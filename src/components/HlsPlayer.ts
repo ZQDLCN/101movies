@@ -1,6 +1,5 @@
 import type HlsType from "hls.js";
 import {
-  activateBackupApi,
   buildVodProxyUrl,
   getBackupVodProxyUrl,
   isBackupApiActive,
@@ -668,6 +667,14 @@ export function createHlsPlayer(
     "error",
     () => {
       if (destroyed || hls !== null) return;
+      if (triedDirectCors && video.crossOrigin) {
+        pendingSeek = video.currentTime || pendingSeek;
+        video.removeAttribute("crossorigin");
+        video.crossOrigin = null;
+        disableUpscale();
+        void startPlayback();
+        return;
+      }
       const currentPlayingSrc = video.currentSrc || video.src || "";
       if (
         !triedDirectNative &&
@@ -740,9 +747,6 @@ export function createHlsPlayer(
         "loadedmetadata",
         () => {
           if (destroyed || gen !== playbackGen) return;
-          if (useBackupManifest && !isBackupApiActive()) {
-            activateBackupApi();
-          }
           applyInitialSeekAndPlay();
           handleVideoDims();
         },
@@ -809,9 +813,6 @@ export function createHlsPlayer(
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         if (destroyed || gen !== playbackGen) return;
-        if (useBackupProxy && !isBackupApiActive()) {
-          activateBackupApi();
-        }
         applyInitialSeekAndPlay();
         if (Array.isArray(data.levels) && data.levels.length > 0) {
           const maxW = Math.max(...data.levels.map((l) => l.width || 0));
@@ -836,6 +837,8 @@ export function createHlsPlayer(
           void startPlayback();
         } else if (
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+            data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR) &&
           (useManifestProxy || useHttpManifestProxy || effectiveSrc.includes("/api/vod/proxy")) &&
           !useBackupProxy &&
           !triedBackupProxy &&
@@ -891,9 +894,6 @@ export function createHlsPlayer(
         "loadedmetadata",
         () => {
           if (destroyed || gen !== playbackGen) return;
-          if (useBackupManifest && !isBackupApiActive()) {
-            activateBackupApi();
-          }
           applyInitialSeekAndPlay();
           handleVideoDims();
         },
@@ -1008,6 +1008,7 @@ export function createHlsPlayer(
     "keydown",
     (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const activeEl = (document.activeElement || e.target) as HTMLElement | null;
       const tag = activeEl?.tagName?.toLowerCase();
       if (

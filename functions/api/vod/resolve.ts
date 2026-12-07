@@ -43,17 +43,26 @@ export const onRequestGet: PagesFunction = async (context) => {
       rawMode,
     });
     const hasSources = Array.isArray(resolved?.sources) && resolved.sources.length > 0;
+    const isPastMovie =
+      type === "movie" &&
+      resolved?.releaseYear &&
+      /^(19|20)\d{2}$/.test(resolved.releaseYear) &&
+      Number(resolved.releaseYear) < new Date().getUTCFullYear();
     const cacheControl = rawMode
       ? resolved?.hadTransientErrors
         ? "no-store"
         : hasSources
         ? "public, max-age=300, s-maxage=600"
         : "public, max-age=0, s-maxage=60"
-      : hasSources
-      ? "public, max-age=1800, s-maxage=3600, stale-while-revalidate=43200"
       : resolved?.hadTransientErrors
       ? "no-store"
-      : "public, max-age=0, s-maxage=60";
+      : !hasSources
+      ? "public, max-age=0, s-maxage=60"
+      : resolved.isOngoing
+      ? "public, max-age=600, s-maxage=1800, stale-while-revalidate=7200"
+      : isPastMovie
+      ? "public, max-age=3600, s-maxage=43200, stale-while-revalidate=86400"
+      : "public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400";
     return Response.json(resolved, {
       headers: {
         "Cache-Control": cacheControl,

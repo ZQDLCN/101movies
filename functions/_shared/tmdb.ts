@@ -715,3 +715,28 @@ export function resolveTmdbGenre(type: "movie" | "tv", genre?: string): string {
       return genre;
   }
 }
+
+const VALID_GENRE_SLUGS = new Set([
+  "all",
+  "hk",
+  "cn",
+  "action",
+  "scifi",
+  "sci-fi",
+  "comedy",
+  "drama",
+  "animation",
+  "thriller",
+  "crime",
+  "mystery",
+  "horror",
+  "romance",
+  "adventure",
+]);
+
+export function isValidGenreParam(genre?: string): boolean {
+  if (!genre) return true;
+  const g = genre.toLowerCase().trim();
+  if (!g) return true;
+  return VALID_GENRE_SLUGS.has(g) || /^\d{1,5}(?:[,|]\d{1,5})*$/.test(g);
+}

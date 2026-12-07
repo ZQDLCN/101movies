@@ -7,6 +7,7 @@ import {
   GRID_COLS_CLASS,
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
+  attachGridEdgePagination,
   attachHorizontalSwipe,
   attachWheelPagination,
   cn,
@@ -243,6 +244,15 @@ export function mount(container: HTMLElement): ViewCleanup {
   nextBtn.addEventListener("click", goNext, { signal });
   attachHorizontalSwipe(stage, goNext, goPrev, signal);
   attachWheelPagination(root, goNext, goPrev, signal);
+  attachGridEdgePagination(
+    root,
+    stage,
+    () => page,
+    () => loading,
+    goNext,
+    goPrev,
+    signal
+  );
 
   function syncSearchUrl(raw: string) {
     if (typeof window === "undefined") return;

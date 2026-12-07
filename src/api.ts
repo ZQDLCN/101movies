@@ -64,6 +64,7 @@ const RANKINGS_TTL_MS = 6 * 60 * 60 * 1000;
 const PAST_RANKINGS_TTL_MS = 24 * 60 * 60 * 1000;
 const DETAILS_TTL_MS = 24 * 60 * 60 * 1000;
 const VOD_RESOLVE_TTL_MS = 3 * 60 * 60 * 1000;
+const ONGOING_VOD_RESOLVE_TTL_MS = 20 * 60 * 1000;
 const SEARCH_TTL_MS = 15 * 60 * 1000;
 
 function normalizeOrigin(raw: string): string {
@@ -561,6 +562,7 @@ interface FetchFallbackOptions {
   allowBackupFailover?: boolean;
   activateGlobalOnTransientError?: boolean;
   primaryTimeoutMs?: number;
+  failoverOnTimeout?: boolean;
 }
 
 async function fetchJsonWithLocalFallback<T>(
@@ -575,6 +577,7 @@ async function fetchJsonWithLocalFallback<T>(
       ? { allowBackupFailover: fallbackOpts }
       : fallbackOpts;
   const allowBackupFailover = opts.allowBackupFailover !== false;
+  const failoverOnTimeout = opts.failoverOnTimeout !== false;
   const activateGlobalOnTransientError =
     opts.activateGlobalOnTransientError !== false;
   const effectivePrimaryTimeout =
@@ -634,8 +637,12 @@ async function fetchJsonWithLocalFallback<T>(
       res = earlyRes || (await fetch(path, { signal }));
     }
   } catch (err: any) {
+    const isTimeoutErr =
+      typeof err?.message === "string" &&
+      err.message.toLowerCase().includes("timeout");
     if (
       allowBackupFailover &&
+      (failoverOnTimeout || !isTimeoutErr) &&
       err?.name !== "AbortError" &&
       !signal?.aborted &&
       !isLocalhost() &&
@@ -1160,7 +1167,7 @@ export const api = {
     const cached = this.getCachedSearch(cleaned);
     if (cached) return cached;
 
-    const apiPath = buildSearchPath(cleaned);
+    const apiPath = buildSearchPath(cacheKey);
     const data = await fetchJsonWithLocalFallback<any>(
       apiPath,
       (d) => Array.isArray(d?.results) && d.results.length > 0,
@@ -1169,7 +1176,7 @@ export const api = {
     const items: MediaItem[] = data.results || [];
     if (items.length > 0) {
       setBoundedCache(searchCache, cacheKey, items, 60);
-      writePersistentCache("session", buildSearchPath(cacheKey), items, SEARCH_TTL_MS);
+      writePersistentCache("session", apiPath, items, SEARCH_TTL_MS);
     }
     return items;
   },
@@ -1296,7 +1303,12 @@ export const api = {
         if (data && Array.isArray(data.sources) && data.sources.length > 0) {
           setBoundedCache(vodResolveCache, key, data, 80);
           if (canPersistVod) {
-            writePersistentCache("local", apiPath, data, VOD_RESOLVE_TTL_MS);
+            writePersistentCache(
+              "local",
+              apiPath,
+              data,
+              data.isOngoing ? ONGOING_VOD_RESOLVE_TTL_MS : VOD_RESOLVE_TTL_MS
+            );
           }
         }
         return data;
@@ -1403,6 +1415,7 @@ export const api = {
         true,
         {
           allowBackupFailover: true,
+          failoverOnTimeout: false,
           activateGlobalOnTransientError: false,
           primaryTimeoutMs: DANMU_PRIMARY_TIMEOUT_MS,
         }

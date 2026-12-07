@@ -146,13 +146,19 @@ export function evaluateSameOriginGuard(
   return { allowed: true, corsOrigin };
 }
 
-export function buildForbiddenResponse(url: URL): Response {
+export function buildForbiddenResponse(
+  url: URL,
+  proxyReason?: string
+): Response {
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": url.origin,
     Vary: "Origin",
   });
+  if (proxyReason) {
+    headers.set("X-Proxy-Reason", proxyReason);
+  }
   return new Response(JSON.stringify({ error: "Forbidden" }), {
     status: 403,
     headers,

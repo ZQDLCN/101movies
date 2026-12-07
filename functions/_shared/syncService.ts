@@ -500,6 +500,32 @@ export interface SyncHandlerResult {
 
 const REUSABLE_CODE_MIN_TTL_MS = 15_000;
 
+export async function readSyncJsonBody(
+  request: Request,
+  maxBytes = 512_000
+): Promise<
+  | { ok: true; body: unknown }
+  | { ok: false; status: 413; error: string }
+> {
+  const lenHeader = request.headers.get("Content-Length");
+  if (lenHeader) {
+    const declared = Number(lenHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, status: 413, error: "Payload too large" };
+    }
+  }
+  const text = await request.text().catch(() => "");
+  if (text.length > maxBytes) {
+    return { ok: false, status: 413, error: "Payload too large" };
+  }
+  if (!text) return { ok: true, body: {} };
+  try {
+    return { ok: true, body: JSON.parse(text) };
+  } catch {
+    return { ok: true, body: {} };
+  }
+}
+
 export async function handleCreateSyncCode(
   env: SyncEnv,
   rawBody: unknown,
@@ -582,7 +608,7 @@ export async function handleCreateSyncCode(
     existingCode && existingCode.expires_at - now > REUSABLE_CODE_MIN_TTL_MS
   );
 
-  if (!payloadUnchanged || !reuseExisting) {
+  if (!payloadUnchanged || (!reuseExisting && (!prevRow || prevRow.paired === 0))) {
     await dbUpsertGroup(env, row);
   }
 

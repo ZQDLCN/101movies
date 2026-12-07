@@ -314,7 +314,7 @@ function attachSpatialNavigation() {
   });
 }
 
-const BUNDLE_CHECK_INTERVAL_MS = 15_000;
+const BUNDLE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 let lastBundleCheckAt = Date.now();
 
 function getCurrentBundlePath(): string | null {

@@ -1066,21 +1066,30 @@ export function computeTitleMatchScore(
         )
       : "";
 
-  const normAliases = vodSub
-    .split(/[\/|,，;；、]+|\s{2,}/)
-    .map((s) => {
-      const noRegionTag = s.replace(/\s*[(（][港台陆美英日中韩新马澳加]+[)）]\s*/g, "").trim();
-      const cleaned = stripLanguageAndStatusTags(
-        toSimplifiedChinese(stripYearSuffix(noRegionTag))
-      );
-      const base =
-        mediaType === "tv" ? parseSeasonInfo(noRegionTag).baseTitle : cleaned;
-      return normalizeTitleForComparison(base);
-    })
-    .filter(Boolean);
+  let cachedNormAliases: string[] | null = null;
+  const getNormAliases = (): string[] => {
+    if (cachedNormAliases !== null) return cachedNormAliases;
+    cachedNormAliases = vodSub
+      ? vodSub
+          .split(/[\/|,，;；、]+|\s{2,}/)
+          .map((s) => {
+            const noRegionTag = s
+              .replace(/\s*[(（][港台陆美英日中韩新马澳加]+[)）]\s*/g, "")
+              .trim();
+            const cleaned = stripLanguageAndStatusTags(
+              toSimplifiedChinese(stripYearSuffix(noRegionTag))
+            );
+            const base =
+              mediaType === "tv" ? parseSeasonInfo(noRegionTag).baseTitle : cleaned;
+            return normalizeTitleForComparison(base);
+          })
+          .filter(Boolean)
+      : [];
+    return cachedNormAliases;
+  };
 
-  const vodNumbers = extractNumbers(normVodName);
-  const vodNumbersKey = vodNumbers.join(",");
+  let vodNumbersCache: string[] | null = null;
+  let vodNumbersKeyCache: string | null = null;
   const preparedTargets: PreparedTargetTitle[] =
     typeof targetTitles[0] === "string"
       ? prepareTargetTitles(targetTitles as string[], mediaType)
@@ -1092,8 +1101,7 @@ export function computeTitleMatchScore(
     const { target, normFullTarget, numbersKey, hasNumbers } = pt;
 
     if (normVodName === target || normCleanVod === normFullTarget) {
-      bestScore = Math.max(bestScore, 260);
-      continue;
+      return 260;
     }
 
     if (normVodNoBareYear && !hasNumbers && normVodNoBareYear === target) {
@@ -1101,6 +1109,7 @@ export function computeTitleMatchScore(
       continue;
     }
 
+    const normAliases = getNormAliases();
     if (normAliases.includes(target) || normAliases.includes(normFullTarget)) {
       bestScore = Math.max(bestScore, 210);
       continue;
@@ -1126,8 +1135,13 @@ export function computeTitleMatchScore(
       }
     }
 
+    if (vodNumbersCache === null) {
+      vodNumbersCache = extractNumbers(normVodName);
+      vodNumbersKeyCache = vodNumbersCache.join(",");
+    }
     const numbersConflict =
-      (hasNumbers || vodNumbers.length > 0) && numbersKey !== vodNumbersKey;
+      (hasNumbers || vodNumbersCache.length > 0) &&
+      numbersKey !== vodNumbersKeyCache;
 
     if (numbersConflict) {
       continue;
@@ -2555,6 +2569,22 @@ async function fetchRawVodSiteBatch(
   }
 }
 
+type ParsedPlayGroupsResult = ReturnType<typeof parseVodPlayGroups>;
+
+function getCachedVodPlayGroups(
+  item: any,
+  cache?: WeakMap<object, ParsedPlayGroupsResult>
+): ParsedPlayGroupsResult {
+  if (cache && item && typeof item === "object") {
+    const hit = cache.get(item);
+    if (hit) return hit;
+    const parsed = parseVodPlayGroups(item.vod_play_from, item.vod_play_url);
+    cache.set(item, parsed);
+    return parsed;
+  }
+  return parseVodPlayGroups(item?.vod_play_from, item?.vod_play_url);
+}
+
 function buildCrossSiteDoubanConsensus(params: {
   batches: RawSiteBatch[];
   preparedTargets: PreparedTargetTitle[];
@@ -2565,6 +2595,7 @@ function buildCrossSiteDoubanConsensus(params: {
   tmdbSeasons?: TmdbSeasonMeta[];
   originCountries?: string[];
   originalLanguage?: string;
+  playGroupsCache?: WeakMap<object, ParsedPlayGroupsResult>;
 }): CrossSiteDoubanConsensus {
   const {
     batches,
@@ -2576,6 +2607,7 @@ function buildCrossSiteDoubanConsensus(params: {
     tmdbSeasons,
     originCountries,
     originalLanguage,
+    playGroupsCache,
   } = params;
 
   const doubanDates = buildDoubanDatesMap(batches);
@@ -2588,16 +2620,6 @@ function buildCrossSiteDoubanConsensus(params: {
       if (isExcludedVodItem(item, mediaType, isAnimation)) continue;
       const dbId = extractDoubanId(item.vod_douban_id);
       if (!dbId) continue;
-
-      const { bestEpisodes } = parseVodPlayGroups(
-        item.vod_play_from,
-        item.vod_play_url
-      );
-      if (bestEpisodes.length === 0) continue;
-      const hasNonTrailerEpisode = bestEpisodes.some(
-        (ep) => !ep.name.includes("预告") && !ep.name.includes("花絮")
-      );
-      if (!hasNonTrailerEpisode) continue;
 
       const vodName = String(item.vod_name || "").trim();
       const vodSub = String(item.vod_sub || "").trim();
@@ -2619,6 +2641,12 @@ function buildCrossSiteDoubanConsensus(params: {
         }
         const pubDays = getEffectivePubDays(item, doubanDates);
         if (pubDays.length === 0) continue;
+
+        const { bestEpisodes } = getCachedVodPlayGroups(item, playGroupsCache);
+        if (bestEpisodes.length === 0) continue;
+        if (!bestEpisodes.some((ep) => !ep.name.includes("预告") && !ep.name.includes("花絮"))) {
+          continue;
+        }
 
         const tvRes = resolveTvCandidateMatch({
           vodName,
@@ -2646,9 +2674,15 @@ function buildCrossSiteDoubanConsensus(params: {
           originCountries,
           originalLanguage,
         });
-        if (mEval.matched && (mEval.matchedByExactDate || mEval.score >= 300)) {
-          matchedMovieDoubanIds.add(dbId);
+        if (!mEval.matched || (!mEval.matchedByExactDate && mEval.score < 300)) {
+          continue;
         }
+        const { bestEpisodes } = getCachedVodPlayGroups(item, playGroupsCache);
+        if (bestEpisodes.length === 0) continue;
+        if (!bestEpisodes.some((ep) => !ep.name.includes("预告") && !ep.name.includes("花絮"))) {
+          continue;
+        }
+        matchedMovieDoubanIds.add(dbId);
       }
     }
   }
@@ -2666,6 +2700,7 @@ function hasQuickPlayableMatch(params: {
   tmdbSeasons?: TmdbSeasonMeta[];
   originCountries?: string[];
   originalLanguage?: string;
+  playGroupsCache?: WeakMap<object, ParsedPlayGroupsResult>;
 }): boolean {
   const {
     list,
@@ -2677,18 +2712,11 @@ function hasQuickPlayableMatch(params: {
     tmdbSeasons,
     originCountries,
     originalLanguage,
+    playGroupsCache,
   } = params;
   for (const item of list) {
     if (!item?.vod_play_url) continue;
     if (isExcludedVodItem(item, mediaType, isAnimation)) continue;
-    const { bestEpisodes } = parseVodPlayGroups(
-      item.vod_play_from,
-      item.vod_play_url
-    );
-    if (bestEpisodes.length === 0) continue;
-    if (!bestEpisodes.some((ep) => !ep.name.includes("预告") && !ep.name.includes("花絮"))) {
-      continue;
-    }
 
     const vodName = String(item.vod_name || "").trim();
     const vodSub = String(item.vod_sub || "").trim();
@@ -2705,6 +2733,11 @@ function hasQuickPlayableMatch(params: {
           item.vod_lang
         ).compatible
       ) {
+        continue;
+      }
+      const { bestEpisodes } = getCachedVodPlayGroups(item, playGroupsCache);
+      if (bestEpisodes.length === 0) continue;
+      if (!bestEpisodes.some((ep) => !ep.name.includes("预告") && !ep.name.includes("花絮"))) {
         continue;
       }
       const pubDays = parseAllIsoDateDays(item.vod_pubdate);
@@ -2730,7 +2763,13 @@ function hasQuickPlayableMatch(params: {
         originCountries,
         originalLanguage,
       });
-      if (mEval.matched && mEval.score >= 160) return true;
+      if (!mEval.matched || mEval.score < 160) continue;
+      const { bestEpisodes } = getCachedVodPlayGroups(item, playGroupsCache);
+      if (bestEpisodes.length === 0) continue;
+      if (!bestEpisodes.some((ep) => !ep.name.includes("预告") && !ep.name.includes("花絮"))) {
+        continue;
+      }
+      return true;
     }
   }
   return false;
@@ -2747,6 +2786,7 @@ function assembleSourcesFromRawBatch(params: {
   consensus?: CrossSiteDoubanConsensus;
   originCountries?: string[];
   originalLanguage?: string;
+  playGroupsCache?: WeakMap<object, ParsedPlayGroupsResult>;
 }): ResolvedStreamSource[] {
   const {
     batch,
@@ -2759,6 +2799,7 @@ function assembleSourcesFromRawBatch(params: {
     consensus,
     originCountries,
     originalLanguage,
+    playGroupsCache,
   } = params;
   const { site, keyword, list, latencyMs } = batch;
 
@@ -2801,23 +2842,6 @@ function assembleSourcesFromRawBatch(params: {
       continue;
     }
 
-    const { playGroups, bestEpisodes } = parseVodPlayGroups(
-      item.vod_play_from,
-      item.vod_play_url
-    );
-    if (bestEpisodes.length === 0) continue;
-
-    const hasNonTrailerEpisode = bestEpisodes.some(
-      (ep) => !ep.name.includes("预告") && !ep.name.includes("花絮")
-    );
-    if (!hasNonTrailerEpisode) {
-      continue;
-    }
-
-    const titleAudioLang = parseSeasonInfo(vodName).audioLang;
-    const detectedLang =
-      titleAudioLang || extractAudioLangFromText(vodName, vodLang, vodRemarks);
-
     const dbId = extractDoubanId(item.vod_douban_id);
     const pubDays = getEffectivePubDays(item, consensus?.doubanDates);
     const doubanMatchedSeason = dbId
@@ -2831,6 +2855,8 @@ function assembleSourcesFromRawBatch(params: {
     let arcKey = "";
     let tmdbMatchedSeason: number | null = null;
     let hasExplicitTitleSeason = false;
+    let playGroups: VodPlayGroup[];
+    let bestEpisodes: VodEpisode[];
 
     if (mediaType === "tv") {
       const regionCheck = evaluateRegionMatch(
@@ -2840,6 +2866,18 @@ function assembleSourcesFromRawBatch(params: {
         item.vod_lang
       );
       if (!regionCheck.compatible) {
+        continue;
+      }
+      ({ playGroups, bestEpisodes } = getCachedVodPlayGroups(
+        item,
+        playGroupsCache
+      ));
+      if (bestEpisodes.length === 0) continue;
+      if (
+        !bestEpisodes.some(
+          (ep) => !ep.name.includes("预告") && !ep.name.includes("花絮")
+        )
+      ) {
         continue;
       }
       const tvRes = resolveTvCandidateMatch({
@@ -2892,12 +2930,28 @@ function assembleSourcesFromRawBatch(params: {
         originCountries,
         originalLanguage,
       });
-      if (!mEval.matched) {
+      if (!mEval.matched || mEval.score < 160) {
+        continue;
+      }
+      ({ playGroups, bestEpisodes } = getCachedVodPlayGroups(
+        item,
+        playGroupsCache
+      ));
+      if (bestEpisodes.length === 0) continue;
+      if (
+        !bestEpisodes.some(
+          (ep) => !ep.name.includes("预告") && !ep.name.includes("花絮")
+        )
+      ) {
         continue;
       }
       score = mEval.score;
       if (bestEpisodes.length <= 4) score += 15;
     }
+
+    const titleAudioLang = parseSeasonInfo(vodName).audioLang;
+    const detectedLang =
+      titleAudioLang || extractAudioLangFromText(vodName, vodLang, vodRemarks);
 
     if (score >= 160) {
       validCandidates.push({
@@ -3476,6 +3530,7 @@ interface TmdbCandidateMetadata {
   primaryTitles?: string[];
   releaseYear?: string;
   releaseDate?: string;
+  tmdbStatus?: string;
   isUnreleased: boolean;
   primaryZhTitle?: string;
   isAnimation?: boolean;
@@ -3567,7 +3622,7 @@ async function getTmdbCandidateMetadata(
     typeof caches !== "undefined" ? (caches as any).default : null;
   const edgeCacheReq =
     tmdbId && edgeCache
-      ? new Request(`https://tmdb-meta.101movies.internal/v8/${type}/${tmdbId}`, {
+      ? new Request(`https://tmdb-meta.101movies.internal/v9/${type}/${tmdbId}`, {
           method: "GET",
         })
       : null;
@@ -3594,6 +3649,7 @@ async function getTmdbCandidateMetadata(
   const primaryNorms = new Set<string>();
   let releaseYear: string | undefined;
   let releaseDate: string | undefined;
+  let tmdbStatus: string | undefined;
   let isUnreleased = false;
   let primaryZhTitle: string | undefined;
   let isAnimation: boolean | undefined;
@@ -3685,6 +3741,9 @@ async function getTmdbCandidateMetadata(
           if (/^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
             releaseDate = dateStr.slice(0, 10);
           }
+        }
+        if (typeof d.status === "string" && d.status.trim()) {
+          tmdbStatus = d.status.trim();
         }
         isUnreleased = isMediaUnreleased(type, d);
         if (
@@ -3846,6 +3905,7 @@ async function getTmdbCandidateMetadata(
     primaryTitles,
     releaseYear,
     releaseDate,
+    tmdbStatus,
     isUnreleased,
     primaryZhTitle,
     isAnimation,
@@ -3938,8 +3998,6 @@ async function fetchKeywordRoundBatches(params: {
             totalTier3Targets > 0 && tier3QuickMatchCount >= totalTier3Targets;
           if (quickMatchCount >= 8 || (allTier3Done && quickMatchCount >= 6)) {
             tightenSoftDeadline(0);
-          } else if (quickMatchCount >= 6 && tier3QuickMatchCount >= 3) {
-            tightenSoftDeadline(Math.max(300, 1400 - elapsed));
           } else if (quickMatchCount >= 4 && tier3QuickMatchCount >= 2) {
             tightenSoftDeadline(Math.max(350, 1600 - elapsed));
           } else if (quickMatchCount >= 2) {
@@ -4510,6 +4568,7 @@ export async function resolveStreamsForMedia(params: {
   }
 
   const preparedTargets = prepareTargetTitles(candidateTitles, type);
+  const playGroupsCache = new WeakMap<object, ParsedPlayGroupsResult>();
   let matchedSources: ResolvedStreamSource[] = [];
   let hadUpstreamErrors = false;
   const resolveStart = Date.now();
@@ -4693,6 +4752,7 @@ export async function resolveStreamsForMedia(params: {
           tmdbSeasons: meta.seasons,
           originCountries: meta.originCountries,
           originalLanguage: meta.originalLanguage,
+          playGroupsCache,
         });
         if (ok) quickMatchedSites.add(b.site.id);
         return ok;
@@ -4738,6 +4798,7 @@ export async function resolveStreamsForMedia(params: {
             tmdbSeasons: meta.seasons,
             originCountries: meta.originCountries,
             originalLanguage: meta.originalLanguage,
+            playGroupsCache,
           }),
         onOutcome: trackOutcome,
       });
@@ -4760,6 +4821,7 @@ export async function resolveStreamsForMedia(params: {
     tmdbSeasons: meta.seasons,
     originCountries: meta.originCountries,
     originalLanguage: meta.originalLanguage,
+    playGroupsCache,
   });
 
   for (const batch of allBatches) {
@@ -4774,6 +4836,7 @@ export async function resolveStreamsForMedia(params: {
       consensus,
       originCountries: meta.originCountries,
       originalLanguage: meta.originalLanguage,
+      playGroupsCache,
     });
     if (siteSources.length > 0) {
       matchedSources.push(...siteSources);
@@ -4856,6 +4919,29 @@ export async function resolveStreamsForMedia(params: {
       : undefined;
 
   const hasTransientEmpty = matchedSources.length === 0 && hadUpstreamErrors;
+  const isOngoingTitle = (() => {
+    if (type === "tv") {
+      if (meta.tmdbStatus !== "Ended" && meta.tmdbStatus !== "Canceled") {
+        return true;
+      }
+      return matchedSources.some((s) =>
+        /更新至|连载|更新第/i.test(String(s.vodRemarks || ""))
+      );
+    }
+    const topRemarks = String(matchedSources[0]?.vodRemarks || "");
+    if (/枪版|抢先|\b(?:TC|TS|CAM)\b/i.test(topRemarks)) {
+      return true;
+    }
+    if (meta.releaseDate) {
+      const relDay = parseSingleIsoDateDay(meta.releaseDate);
+      const todayDay = parseSingleIsoDateDay(todayIso);
+      if (relDay !== null && todayDay !== null && todayDay - relDay <= 60) {
+        return true;
+      }
+    }
+    return false;
+  })();
+
   const response: VodResolveResponse = {
     tmdbId,
     mediaType: type,
@@ -4863,6 +4949,7 @@ export async function resolveStreamsForMedia(params: {
     candidateTitles,
     releaseYear,
     sources: matchedSources,
+    isOngoing: isOngoingTitle,
     ...(tmdbSeasonsSummary && tmdbSeasonsSummary.length > 0
       ? { tmdbSeasons: tmdbSeasonsSummary }
       : {}),

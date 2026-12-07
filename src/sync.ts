@@ -21,10 +21,11 @@ const SYNC_FETCH_TIMEOUT_MS = 8_000;
 export const REUSABLE_SYNC_CODE_MIN_TTL_MS = 15_000;
 
 const PULL_THROTTLE_MS = 15_000;
-const PROGRESS_SYNC_INTERVAL_MS = 30_000;
+const PROGRESS_SYNC_INTERVAL_MS = 180_000;
 
 let lastPullAt = 0;
 let pullPromise: Promise<boolean> | null = null;
+let pushInflightCount = 0;
 
 let lastProgressPushAt = 0;
 let progressDirty = false;
@@ -587,6 +588,7 @@ export async function checkPendingGroupPaired(
   signal?: AbortSignal
 ): Promise<boolean> {
   if (!pendingGroupId || isDeviceSynced()) return isDeviceSynced();
+  pushInflightCount++;
   try {
     const { res, quotaOrUnavailable, offline } = await syncFetch(
       `/api/sync/state?groupId=${encodeURIComponent(pendingGroupId)}`,
@@ -685,7 +687,7 @@ export async function pullSyncState(force = false): Promise<boolean> {
   attachSyncLifecycleListeners();
   if (isSyncPaused() || isBrowserOffline()) return false;
   const groupId = getSyncGroupId();
-  if (!groupId || progressDirty) return false;
+  if (!groupId || progressDirty || pushInflightCount > 0) return false;
 
   const now = Date.now();
   if (!force && now - lastPullAt < PULL_THROTTLE_MS) {
@@ -731,7 +733,7 @@ export async function pullSyncState(force = false): Promise<boolean> {
       clearSyncPaused();
       if (data.unchanged) return false;
 
-      if (progressDirty) return false;
+      if (progressDirty || pushInflightCount > 0) return false;
       if (Array.isArray(data.history)) writeJsonArray(WATCH_HISTORY_KEY, data.history);
       if (Array.isArray(data.saved)) writeJsonArray(WATCH_LATER_KEY, data.saved);
       setLocalUpdatedAt(data.updatedAt);
@@ -784,6 +786,7 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
     : opts.historyMode;
   const effectiveSavedMode = hadPendingOffline ? "merge" : opts.savedMode;
 
+  pushInflightCount++;
   try {
     const { res, quotaOrUnavailable, offline } = await syncFetch(
       "/api/sync/state",
@@ -840,6 +843,8 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
   } catch {
     setPendingSyncPush(true);
     return false;
+  } finally {
+    pushInflightCount = Math.max(0, pushInflightCount - 1);
   }
 }
 

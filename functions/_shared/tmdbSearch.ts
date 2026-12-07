@@ -206,10 +206,6 @@ export async function searchTmdbWithVodAvailability(
       isZh: false,
     },
     {
-      url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(query)}&page=2&api_key=${apiKey}`,
-      isZh: false,
-    },
-    {
       url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(query)}&page=1&language=zh-CN&api_key=${apiKey}`,
       isZh: true,
     },
@@ -218,6 +214,12 @@ export async function searchTmdbWithVodAvailability(
       isZh: true,
     },
   ];
+  if (!isZhQuery) {
+    fetchConfigs.push({
+      url: `${TMDB_BASE_URL}/search/multi?query=${encodeURIComponent(query)}&page=2&api_key=${apiKey}`,
+      isZh: false,
+    });
+  }
 
   if (isZhQuery) {
     fetchConfigs.push({
@@ -284,17 +286,21 @@ export async function searchTmdbWithVodAvailability(
     });
   }
 
+  const cappedFetchConfigs = fetchConfigs.slice(0, 6);
   const rawResults = await fetchAndScoreTmdbCandidates(
-    fetchConfigs,
+    cappedFetchConfigs,
     simpQuery,
     effectiveCleanQuery,
     isZhQuery,
     targetYear
   );
 
-  const releasedCandidates = filterReleasedMedia(rawResults, 1).slice(0, 26);
+  const releasedCandidates = filterReleasedMedia(rawResults, 1).slice(0, 18);
   // Share one subrequest budget across pass 1 and fallback pass 2 to stay under Cloudflare's 50-subrequest limit
-  const searchBudget = { used: 0, max: 30 };
+  const searchBudget = {
+    used: 0,
+    max: Math.max(12, Math.min(30, 44 - cappedFetchConfigs.length)),
+  };
   let verified = await filterItemsByServerAvailability(
     releasedCandidates,
     "movie",

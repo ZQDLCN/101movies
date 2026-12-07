@@ -14,6 +14,7 @@ import {
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
   applyIndicatorPosition,
+  attachGridEdgePagination,
   attachHorizontalSwipe,
   attachWheelPagination,
   cn,
@@ -258,28 +259,14 @@ export function mount(container: HTMLElement): ViewCleanup {
 
   attachHorizontalSwipe(stage, goNext, goPrev, signal);
   attachWheelPagination(root, goNext, goPrev, signal);
-  root.addEventListener(
-    "grid-edge-page",
-    (e: Event) => {
-      if (loading) return;
-      const dir = (e as CustomEvent<{ dir?: "left" | "right" }>).detail?.dir;
-      if (dir !== "left" && dir !== "right") return;
-      const prevPage = page;
-      if (dir === "right") {
-        goNext();
-      } else {
-        goPrev();
-      }
-      if (page !== prevPage) {
-        const cards = stage.querySelectorAll<HTMLElement>(
-          '.media-grid [tabindex="0"]'
-        );
-        const focusTarget =
-          dir === "right" ? cards[0] : cards[cards.length - 1];
-        focusTarget?.focus({ preventScroll: true });
-      }
-    },
-    { signal }
+  attachGridEdgePagination(
+    root,
+    stage,
+    () => page,
+    () => loading,
+    goNext,
+    goPrev,
+    signal
   );
 
   function renderStage() {

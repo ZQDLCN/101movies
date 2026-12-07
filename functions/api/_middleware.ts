@@ -140,10 +140,19 @@ export const onRequest: PagesFunction = async (context) => {
         );
       }
       if (!signedVodAllowed) {
-        return buildForbiddenResponse(url);
+        return buildForbiddenResponse(
+          url,
+          isVodProxy ? "guard-forbidden" : undefined
+        );
       }
     } else {
       allowedCorsOrigin = guard.corsOrigin;
+    }
+    if (isVodProxy) {
+      ((context.data as Record<string, unknown>) ||= {}).vodProxyAuth = {
+        allowedCorsOrigin,
+        verified: true,
+      };
     }
   }
 
@@ -210,7 +219,10 @@ export const onRequest: PagesFunction = async (context) => {
           const revalidatePromise = (async () => {
             try {
               const freshRes = await context.next();
-              if (freshRes.status !== 200) return;
+              if (freshRes.status !== 200) {
+                await freshRes.body?.cancel().catch(() => {});
+                return;
+              }
               const freshHeaders = new Headers(freshRes.headers);
               applyApiCorsHeaders(freshHeaders, isOg, url.origin);
               applyDefaultCacheControl(freshHeaders, url.pathname);
@@ -218,7 +230,10 @@ export const onRequest: PagesFunction = async (context) => {
                 freshHeaders.get("Cache-Control") || ""
               );
               // Do not overwrite good stale cache with short s-maxage=60 empty-result fallback responses
-              if (freshSec < 300) return;
+              if (freshSec < 300) {
+                await freshRes.body?.cancel().catch(() => {});
+                return;
+              }
               const toStore = buildEdgeCacheResponse(freshRes, freshHeaders);
               if (toStore) {
                 await cache.put(cacheKey, toStore);
@@ -270,7 +285,7 @@ export const onRequest: PagesFunction = async (context) => {
 
   if (response.status === 200 && cache && cacheKey) {
     const toStore = buildEdgeCacheResponse(
-      new Response(body.slice(0), {
+      new Response(body, {
         status: response.status,
         statusText: response.statusText,
       }),

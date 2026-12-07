@@ -22,11 +22,18 @@ export const onRequestGet: PagesFunction = async (context) => {
   const signingSecret = getVodProxySigningSecret(
     context.env as Record<string, any>
   );
-  const guard = evaluateSameOriginGuard(context.request, reqUrl, true);
+  const preAuth = (context.data as Record<string, any> | undefined)
+    ?.vodProxyAuth as { allowedCorsOrigin?: string; verified?: boolean } | undefined;
 
   if (reqUrl.searchParams.get("sign") === "1") {
-    if (!guard.allowed) {
-      return buildForbiddenResponse(reqUrl);
+    const corsOrigin = preAuth?.verified
+      ? preAuth.allowedCorsOrigin || reqUrl.origin
+      : (() => {
+          const g = evaluateSameOriginGuard(context.request, reqUrl, true);
+          return g.allowed ? g.corsOrigin : "";
+        })();
+    if (!corsOrigin) {
+      return buildForbiddenResponse(reqUrl, "guard-forbidden");
     }
     const targetUrl = (reqUrl.searchParams.get("url") || "").trim();
     const validation = validateProxyTargetUrl(targetUrl);
@@ -36,7 +43,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
-          ...buildProxyCorsHeaders(guard.corsOrigin),
+          ...buildProxyCorsHeaders(corsOrigin),
         },
       });
     }
@@ -46,7 +53,8 @@ export const onRequestGet: PagesFunction = async (context) => {
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
-          ...buildProxyCorsHeaders(guard.corsOrigin),
+          "X-Proxy-Reason": "segment-disabled",
+          ...buildProxyCorsHeaders(corsOrigin),
         },
       });
     }
@@ -64,25 +72,30 @@ export const onRequestGet: PagesFunction = async (context) => {
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
-          ...buildProxyCorsHeaders(guard.corsOrigin),
+          ...buildProxyCorsHeaders(corsOrigin),
         },
       }
     );
   }
 
-  let allowedCorsOrigin = guard.corsOrigin;
-  if (!guard.allowed) {
-    const signedOk =
-      canFallbackToVodProxySignature(context.request, reqUrl, isAllowedOrigin) &&
-      (await verifyVodProxySignature(
-        reqUrl,
-        signingSecret,
-        manifestOnlyEnforced
-      ));
-    if (!signedOk) {
-      return buildForbiddenResponse(reqUrl);
+  let allowedCorsOrigin = preAuth?.allowedCorsOrigin || reqUrl.origin;
+  if (!preAuth?.verified) {
+    const guard = evaluateSameOriginGuard(context.request, reqUrl, true);
+    if (!guard.allowed) {
+      const signedOk =
+        canFallbackToVodProxySignature(context.request, reqUrl, isAllowedOrigin) &&
+        (await verifyVodProxySignature(
+          reqUrl,
+          signingSecret,
+          manifestOnlyEnforced
+        ));
+      if (!signedOk) {
+        return buildForbiddenResponse(reqUrl, "guard-forbidden");
+      }
+      allowedCorsOrigin = reqUrl.origin;
+    } else {
+      allowedCorsOrigin = guard.corsOrigin;
     }
-    allowedCorsOrigin = reqUrl.origin;
   }
 
   return handleVodProxyRequest({

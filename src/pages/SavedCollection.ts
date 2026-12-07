@@ -9,6 +9,7 @@ import {
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
   applyIndicatorPosition,
+  attachGridEdgePagination,
   attachHorizontalSwipe,
   attachWheelPagination,
   cn,
@@ -281,6 +282,15 @@ export function mountSavedCollection(
   nextBtn.addEventListener("click", nextPage, { signal });
   attachHorizontalSwipe(stage, nextPage, prevPage, signal);
   attachWheelPagination(root, nextPage, prevPage, signal);
+  attachGridEdgePagination(
+    root,
+    stage,
+    () => page,
+    () => false,
+    nextPage,
+    prevPage,
+    signal
+  );
 
   function renderStage() {
     if (signal.aborted) return;

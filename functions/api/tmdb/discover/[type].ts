@@ -1,11 +1,30 @@
-import { fetchTmdb, getTmdbKey, resolveTmdbGenre } from "../../../_shared/tmdb";
+import {
+  fetchTmdb,
+  getTmdbKey,
+  isValidGenreParam,
+  resolveTmdbGenre,
+} from "../../../_shared/tmdb";
 
 export const onRequestGet: PagesFunction = async (context) => {
   const typeParam = String(context.params.type || "");
   const type: "tv" | "movie" = typeParam === "tv" ? "tv" : "movie";
   const url = new URL(context.request.url);
-  const year = url.searchParams.get("year") || String(new Date().getFullYear());
+  const currentYear = new Date().getUTCFullYear();
+  const rawYear = url.searchParams.get("year")?.trim();
+  const year = rawYear ? rawYear : String(currentYear);
+  if (!/^(19|20)\d{2}$/.test(year)) {
+    return Response.json(
+      { error: "Invalid year" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   const genre = url.searchParams.get("genre")?.trim() || "";
+  if (!isValidGenreParam(genre)) {
+    return Response.json(
+      { error: "Invalid genre" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   const apiKey = getTmdbKey(context.env);
 
   const yearParam =
@@ -38,11 +57,17 @@ export const onRequestGet: PagesFunction = async (context) => {
       minVotes
     );
     const hasResults = Array.isArray(data?.results) && data.results.length > 0;
+    const isPastYear = Number(year) < currentYear;
+    const cacheControl = !hasResults
+      ? "public, max-age=0, s-maxage=60"
+      : isPastYear
+      ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
+      : type === "movie"
+      ? "public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400"
+      : "public, max-age=1800, s-maxage=7200, stale-while-revalidate=86400";
     return Response.json(data, {
       headers: {
-        "Cache-Control": hasResults
-          ? "public, max-age=1800, s-maxage=3600, stale-while-revalidate=86400"
-          : "public, max-age=0, s-maxage=60",
+        "Cache-Control": cacheControl,
       },
     });
   } catch (err: any) {

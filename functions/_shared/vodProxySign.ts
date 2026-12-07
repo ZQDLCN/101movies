@@ -216,8 +216,15 @@ export function canFallbackToVodProxySignature(
   isAllowedOriginFn: (candidate: string, url: URL) => boolean
 ): boolean {
   const rawOrigin = request.headers.get("Origin");
-  if (rawOrigin !== null && !isAllowedOriginFn(rawOrigin.trim(), url)) {
-    return false;
+  if (rawOrigin !== null) {
+    const trimmedOrigin = rawOrigin.trim();
+    // Sandboxed WebViews (Android/iOS) may send Origin: null; permit ONLY into HMAC sig verification
+    if (
+      trimmedOrigin.toLowerCase() !== "null" &&
+      !isAllowedOriginFn(trimmedOrigin, url)
+    ) {
+      return false;
+    }
   }
 
   const rawReferer = request.headers.get("Referer");

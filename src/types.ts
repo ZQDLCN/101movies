@@ -210,6 +210,7 @@ export interface VodResolveResponse {
   releaseYear?: string;
   sources: ResolvedStreamSource[];
   tmdbSeasons?: TmdbSeasonSummary[];
+  isOngoing?: boolean;
   hadTransientErrors?: boolean;
 }
 

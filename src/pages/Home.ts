@@ -15,6 +15,7 @@ import {
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
   applyIndicatorPosition,
+  attachGridEdgePagination,
   attachHorizontalSwipe,
   attachWheelPagination,
   cn,
@@ -274,6 +275,15 @@ export function mount(container: HTMLElement): ViewCleanup {
   nextBtn.addEventListener("click", goNext, { signal });
   attachHorizontalSwipe(stage, goNext, goPrev, signal);
   attachWheelPagination(root, goNext, goPrev, signal);
+  attachGridEdgePagination(
+    root,
+    stage,
+    () => page,
+    () => (mediaType === "movie" ? loadingMovies : loadingTV),
+    goNext,
+    goPrev,
+    signal
+  );
 
   let errorMovies = false;
   let errorTV = false;

@@ -663,6 +663,43 @@ export function attachWheelPagination(
   );
 }
 
+/**
+ * Handles D-pad / arrow Left/Right grid-edge pagination and restores card focus on page flip.
+ */
+export function attachGridEdgePagination(
+  pageEl: HTMLElement,
+  stageEl: HTMLElement,
+  getPage: () => number,
+  isBusy: () => boolean,
+  onNext: () => void,
+  onPrev: () => void,
+  signal: AbortSignal
+): void {
+  pageEl.addEventListener(
+    "grid-edge-page",
+    (e: Event) => {
+      if (isBusy()) return;
+      const dir = (e as CustomEvent<{ dir?: "left" | "right" }>).detail?.dir;
+      if (dir !== "left" && dir !== "right") return;
+      const prevPage = getPage();
+      if (dir === "right") {
+        onNext();
+      } else {
+        onPrev();
+      }
+      if (getPage() !== prevPage) {
+        const cards = stageEl.querySelectorAll<HTMLElement>(
+          '.media-grid [tabindex="0"]'
+        );
+        const focusTarget =
+          dir === "right" ? cards[0] : cards[cards.length - 1];
+        focusTarget?.focus({ preventScroll: true });
+      }
+    },
+    { signal }
+  );
+}
+
 export interface PillTrackItem {
   id: string;
   label: string;

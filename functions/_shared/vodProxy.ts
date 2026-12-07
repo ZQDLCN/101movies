@@ -322,6 +322,18 @@ function rewriteM3u8Lines(
   const manifestOnly = options?.manifestOnly === true;
   const manifestOnlyEnforced = options?.manifestOnlyEnforced === true;
   const reqIsHttps = (options?.reqOrigin || "").startsWith("https:");
+  const baseOrigin = baseUrl.origin;
+  const basePathname = baseUrl.pathname || "/";
+  const baseLastSlash = basePathname.lastIndexOf("/");
+  const baseDirPath =
+    baseLastSlash >= 0 ? basePathname.slice(0, baseLastSlash + 1) : "/";
+  const baseDirUrl = baseOrigin + baseDirPath;
+  const baseIsHttp = baseUrl.protocol === "http:";
+  const canFastPathDirectSeg =
+    manifestOnly &&
+    !options?.onProxyTarget &&
+    (!baseIsHttp || !reqIsHttps || manifestOnlyEnforced);
+  const uriCache = new Map<string, string | null>();
   let nextUriIsPlaylist = false;
 
   const formatProxyPath = (
@@ -346,33 +358,54 @@ function rewriteM3u8Lines(
     forcePlaylist: boolean,
     isKeyTag = false
   ): string | null => {
+    const cacheKey = `${forcePlaylist ? 1 : 0}|${isKeyTag ? 1 : 0}|${rawUri}`;
+    if (uriCache.has(cacheKey)) {
+      return uriCache.get(cacheKey)!;
+    }
+    let out: string | null = null;
+    if (canFastPathDirectSeg && !forcePlaylist && !isKeyTag) {
+      const firstCh = rawUri.charCodeAt(0);
+      if (
+        firstCh !== 47 && // '/'
+        firstCh !== 46 && // '.'
+        rawUri.indexOf("://") === -1 &&
+        rawUri.indexOf("..") === -1 &&
+        rawUri.indexOf("\\") === -1 &&
+        rawUri.indexOf("#") === -1 &&
+        !/\.m3u8(\?|$)/i.test(rawUri)
+      ) {
+        out = baseDirUrl + rawUri;
+        uriCache.set(cacheKey, out);
+        return out;
+      }
+    }
     try {
       const abs = new URL(rawUri, baseUrl);
-      if (abs.protocol !== "http:" && abs.protocol !== "https:") {
-        return null;
-      }
-      const absStr = abs.toString();
-      const looksLikePlaylist =
-        forcePlaylist ||
-        /\.m3u8(\?|$)/i.test(abs.pathname) ||
-        /\.m3u8(\?|$)/i.test(absStr);
-      if (!manifestOnly) {
-        const mode: VodProxyMode = looksLikePlaylist ? "full" : "manifest";
-        return formatProxyPath(abs, mode, looksLikePlaylist);
-      }
-      if (looksLikePlaylist) {
-        return formatProxyPath(abs, "manifest", true);
-      }
-      if (abs.protocol === "http:" && reqIsHttps) {
-        if (manifestOnlyEnforced && !isKeyTag) {
-          return absStr;
+      if (abs.protocol === "http:" || abs.protocol === "https:") {
+        const absStr = abs.toString();
+        const looksLikePlaylist =
+          forcePlaylist ||
+          /\.m3u8(\?|$)/i.test(abs.pathname) ||
+          /\.m3u8(\?|$)/i.test(absStr);
+        if (!manifestOnly) {
+          const mode: VodProxyMode = looksLikePlaylist ? "full" : "manifest";
+          out = formatProxyPath(abs, mode, looksLikePlaylist);
+        } else if (looksLikePlaylist) {
+          out = formatProxyPath(abs, "manifest", true);
+        } else if (abs.protocol === "http:" && reqIsHttps) {
+          out =
+            manifestOnlyEnforced && !isKeyTag
+              ? absStr
+              : formatProxyPath(abs, "manifest", false);
+        } else {
+          out = absStr;
         }
-        return formatProxyPath(abs, "manifest", false);
       }
-      return absStr;
     } catch {
-      return null;
+      out = null;
     }
+    uriCache.set(cacheKey, out);
+    return out;
   };
 
   return cleanedText
@@ -459,6 +492,17 @@ export async function rewriteAndSignM3u8Playlist(
     string,
     { prefix: string; mode: VodProxyMode }
   >();
+  if (options?.manifestOnly && options?.manifestOnlyEnforced) {
+    // Single-pass optimization for manifestOnlyEnforced: common HTTPS media playlists have zero proxy targets
+    const unsignedText = rewriteM3u8Lines(cleaned, baseUrl, {
+      manifestOnly: options?.manifestOnly,
+      manifestOnlyEnforced: options?.manifestOnlyEnforced,
+      reqOrigin: options?.reqOrigin,
+    });
+    if (!unsignedText.includes("/api/vod/proxy?")) {
+      return unsignedText;
+    }
+  }
   rewriteM3u8Lines(cleaned, baseUrl, {
     manifestOnly: options?.manifestOnly,
     manifestOnlyEnforced: options?.manifestOnlyEnforced,
@@ -608,7 +652,7 @@ export async function handleVodProxyRequest(
     if (opts.manifestOnlyEnforced && isBlockedSegmentPath(initialPathLower)) {
       return new Response("Segment proxying disabled", {
         status: 403,
-        headers: corsHeaders,
+        headers: { ...corsHeaders, "X-Proxy-Reason": "segment-disabled" },
       });
     }
     const upstreamHeaders: Record<string, string> = {
@@ -634,9 +678,13 @@ export async function handleVodProxyRequest(
       try {
         await upstream.body?.cancel();
       } catch {}
+      const mappedStatus = upstream.status === 403 ? 502 : upstream.status;
       return new Response(`Upstream HTTP ${upstream.status}`, {
-        status: upstream.status,
-        headers: corsHeaders,
+        status: mappedStatus,
+        headers: {
+          ...corsHeaders,
+          ...(upstream.status === 403 ? { "X-Upstream-Status": "403" } : {}),
+        },
       });
     }
 
@@ -733,9 +781,13 @@ export async function handleVodProxyRequest(
           try {
             await upstream.body?.cancel();
           } catch {}
+          const mappedStatus = upstream.status === 403 ? 502 : upstream.status;
           return new Response(`Upstream HTTP ${upstream.status}`, {
-            status: upstream.status,
-            headers: corsHeaders,
+            status: mappedStatus,
+            headers: {
+              ...corsHeaders,
+              ...(upstream.status === 403 ? { "X-Upstream-Status": "403" } : {}),
+            },
           });
         }
         contentType = upstream.headers.get("content-type") || "";
@@ -816,7 +868,7 @@ export async function handleVodProxyRequest(
         } catch {}
         return new Response("Segment proxying disabled", {
           status: 403,
-          headers: corsHeaders,
+          headers: { ...corsHeaders, "X-Proxy-Reason": "segment-redirect" },
         });
       }
       const isKeyRequest =
@@ -824,29 +876,148 @@ export async function handleVodProxyRequest(
       const maxAllowedBytes = isKeyRequest ? MAX_KEY_BYTES : 64;
       const contentLenHeader = upstream.headers.get("content-length");
       const contentLen = contentLenHeader ? Number(contentLenHeader) : NaN;
-      if (Number.isFinite(contentLen) && contentLen > maxAllowedBytes) {
-        try {
-          await upstream.body?.cancel();
-        } catch {}
-        return new Response("Segment proxying disabled", {
-          status: 403,
-          headers: corsHeaders,
+      if (isKeyRequest || !upstream.body || typeof upstream.body.getReader !== "function") {
+        if (Number.isFinite(contentLen) && contentLen > maxAllowedBytes) {
+          try {
+            await upstream.body?.cancel();
+          } catch {}
+          return new Response("Segment proxying disabled", {
+            status: 403,
+            headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+          });
+        }
+        const keyBuf = await readResponseBytesWithLimit(upstream, maxAllowedBytes);
+        if (!keyBuf || keyBuf.byteLength === 0) {
+          return new Response("Segment proxying disabled", {
+            status: 403,
+            headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+          });
+        }
+        const keyHeaders = new Headers(corsHeaders);
+        if (contentType) keyHeaders.set("Content-Type", contentType);
+        keyHeaders.set("Content-Length", String(keyBuf.byteLength));
+        if (upstream.status === 200) {
+          keyHeaders.set("Cache-Control", "public, max-age=3600");
+        }
+        return new Response(keyBuf, {
+          status: upstream.status,
+          headers: keyHeaders,
         });
       }
-      const keyBuf = await readResponseBytesWithLimit(upstream, maxAllowedBytes);
-      if (!keyBuf || keyBuf.byteLength === 0) {
+
+      // Extensionless binary response: peek first bytes for #EXTM3U before enforcing key byte limit
+      const reader = upstream.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      let checkedPlaylistPrefix = false;
+      let confirmedM3u8 = false;
+      const decoder = new TextDecoder("utf-8", {
+        fatal: false,
+        ignoreBOM: false,
+      });
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          chunks.push(value);
+          total += value.byteLength;
+
+          if (!checkedPlaylistPrefix && (total >= 16 || total > maxAllowedBytes)) {
+            const headLen = Math.min(total, 64);
+            const headBuf = new Uint8Array(headLen);
+            let copied = 0;
+            for (const c of chunks) {
+              const take = Math.min(c.byteLength, headLen - copied);
+              headBuf.set(c.subarray(0, take), copied);
+              copied += take;
+              if (copied >= headLen) break;
+            }
+            const headText = decoder
+              .decode(headBuf)
+              .replace(/^\uFEFF/, "")
+              .trimStart();
+            if (headText.startsWith("#EXTM3U")) {
+              confirmedM3u8 = true;
+              checkedPlaylistPrefix = true;
+              if (Number.isFinite(contentLen) && contentLen > MAX_PLAYLIST_BYTES) {
+                await reader.cancel().catch(() => {});
+                return new Response("Playlist too large", {
+                  status: 413,
+                  headers: corsHeaders,
+                });
+              }
+            } else if (headText.length >= 7 || total > maxAllowedBytes) {
+              checkedPlaylistPrefix = true;
+            }
+          }
+
+          if (!confirmedM3u8 && total > maxAllowedBytes) {
+            await reader.cancel().catch(() => {});
+            return new Response("Segment proxying disabled", {
+              status: 403,
+              headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+            });
+          }
+          if (confirmedM3u8 && total > MAX_PLAYLIST_BYTES) {
+            await reader.cancel().catch(() => {});
+            return new Response("Playlist too large", {
+              status: 413,
+              headers: corsHeaders,
+            });
+          }
+        }
+      } catch (readErr) {
+        await reader.cancel().catch(() => {});
+        throw readErr;
+      }
+
+      if (total === 0) {
         return new Response("Segment proxying disabled", {
           status: 403,
-          headers: corsHeaders,
+          headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+        });
+      }
+
+      const fullBuf = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        fullBuf.set(c, offset);
+        offset += c.byteLength;
+      }
+
+      const peekDecoded = decoder.decode(fullBuf);
+      if (startsWithExtM3u(peekDecoded)) {
+        const rewritten = await rewriteAndSignM3u8Playlist(peekDecoded, finalUrl, {
+          manifestOnly: effectiveMode === "manifest",
+          manifestOnlyEnforced: Boolean(opts.manifestOnlyEnforced),
+          reqOrigin: opts.reqOrigin,
+          signingSecret: opts.signingSecret,
+        });
+        return new Response(rewritten, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+            "Cache-Control": "public, max-age=10",
+          },
+        });
+      }
+
+      if (total > maxAllowedBytes) {
+        return new Response("Segment proxying disabled", {
+          status: 403,
+          headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
         });
       }
       const keyHeaders = new Headers(corsHeaders);
       if (contentType) keyHeaders.set("Content-Type", contentType);
-      keyHeaders.set("Content-Length", String(keyBuf.byteLength));
+      keyHeaders.set("Content-Length", String(fullBuf.byteLength));
       if (upstream.status === 200) {
         keyHeaders.set("Cache-Control", "public, max-age=3600");
       }
-      return new Response(keyBuf, {
+      return new Response(fullBuf, {
         status: upstream.status,
         headers: keyHeaders,
       });

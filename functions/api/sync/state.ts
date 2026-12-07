@@ -3,6 +3,7 @@ import {
   getSyncErrorStatus,
   handleGetSyncState,
   handleUpdateSyncState,
+  readSyncJsonBody,
   type SyncEnv,
 } from "../../_shared/syncService";
 
@@ -37,7 +38,14 @@ export const onRequestGet: PagesFunction<SyncEnv> = async (context) => {
 export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
   try {
     const url = new URL(context.request.url);
-    const body = await context.request.json().catch(() => ({}));
+    const parsedBody = await readSyncJsonBody(context.request);
+    if (parsedBody.ok === false) {
+      return Response.json(
+        { ok: false, error: parsedBody.error },
+        { status: parsedBody.status, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const body = parsedBody.body;
     const syncEnv: SyncEnv = {
       ...context.env,
       allowMemoryFallback: isLocalDevHost(url),
